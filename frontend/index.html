@@ -21,8 +21,10 @@
     <div class="brand"><i data-i="logo" class="tile"></i>Qubit</div>
     <span id="crumb"></span>
     <span class="sp"></span>
-    <button id="theme" class="ib" aria-label="Switch theme"></button>
+    <button id="run" class="btn primary" title="Run current file (Mod+Enter)"><i data-i="play"></i>Run<kbd data-k="Mod+Enter"></kbd></button>
+    <button id="stop" class="btn stop" title="Stop the running script" disabled><i data-i="stop"></i>Stop</button>
     <span id="runinfo" class="pill" data-s="idle" role="status"><i class="dot"></i><span id="runtxt">Idle</span></span>
+    <button id="theme" class="ib" aria-label="Switch theme"></button>
   </header>
   <main id="main">
     <aside id="explorer" aria-label="Explorer">
@@ -31,7 +33,7 @@
     </aside>
     <div class="split v" role="separator" aria-orientation="vertical" aria-label="Resize explorer" tabindex="0" data-var="--explorer-w" data-axis="x" data-sign="1"></div>
     <section id="center">
-      <div id="tabrow"><div id="tabs" role="tablist" aria-label="Open files"></div><span class="acts" id="runacts"><button id="run" class="ib go" title="Run current file (Mod+Enter)" aria-label="Run current file"><i data-i="play"></i></button><button id="stop" class="ib stop" title="Stop the running script" aria-label="Stop" disabled><i data-i="stop"></i></button></span></div>
+      <div id="tabrow"><div id="tabs" role="tablist" aria-label="Open files"></div></div>
       <div id="editor-wrap">
         <div id="editor"></div>
         <div id="empty"><div class="welcome">

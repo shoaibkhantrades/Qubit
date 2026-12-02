@@ -185,7 +185,7 @@ applyTheme(root.dataset.theme);
 
 // ---- tabs / files ----
 const tabs = new Map(); // path -> {path, model, savedVer, dirty, view}
-let active = null, sel = { path: '', dir: true }, nodes = [], flat = [];
+let active = null, sel = { path: '', dir: true }, nodes = [], flat = [], loaded = false;
 const expanded = new Set(['examples']);
 const dirname = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
 const join = (d, n) => (d ? d + '/' + n : n);
@@ -264,11 +264,12 @@ function draw(list, el, d) {
 }
 function renderTree() {
   const t = $('#tree'); flat = []; t.replaceChildren(); draw(nodes, t, 0);
+  if (loaded && !nodes.length) t.append(h('div', { className: 'empty' }, ic('folder'), h('b', { textContent: 'Workspace is empty' }), h('small', { textContent: 'Right-click here or use + to create a file' })));
   const i = flat.findIndex((n) => n.path === sel.path);
   if (i >= 0) { t.setAttribute('aria-activedescendant', 'row-' + i); $('#row-' + i).scrollIntoView({ block: 'nearest' }); } else t.removeAttribute('aria-activedescendant');
 }
 const toggle = (n) => { expanded.has(n.path) ? expanded.delete(n.path) : expanded.add(n.path); renderTree(); };
-const loadTree = guard(async () => { nodes = await api('/api/tree'); renderTree(); });
+const loadTree = guard(async () => { nodes = await api('/api/tree'); loaded = true; renderTree(); });
 const parentDir = () => (sel.dir ? sel.path : dirname(sel.path));
 const create = (dir) => guard(async () => {
   const name = await ask({ title: dir ? 'New folder' : 'New file', msg: parentDir() ? 'In ' + parentDir() + '/' : 'In the workspace root', value: dir ? '' : '.py', ok: 'Create' });

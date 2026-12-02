@@ -55,8 +55,9 @@ kbd{font:11px/1 var(--mono);padding:2px 5px;border:1px solid var(--line2);border
 .ib{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:var(--r1);color:var(--dim)}
 .ib:hover:not(:disabled){background:var(--hover);color:var(--text)}.ib:active:not(:disabled){transform:scale(.9)}
 .ib:disabled{opacity:.4;cursor:default}.ib[aria-pressed=true]{color:var(--accent)}
-.ib.go{color:var(--accent)}.ib.stop{color:var(--loss)}.ib.go:hover:not(:disabled),.ib.stop:hover:not(:disabled){background:color-mix(in srgb,currentColor 16%,transparent);color:inherit}
-#runacts .ib{width:28px;height:28px}#runacts .ic svg{width:18px;height:18px}
+.btn.stop{color:var(--loss);border-color:var(--loss);background:none}.btn.stop:hover:not(:disabled){background:color-mix(in srgb,var(--loss) 14%,transparent);filter:none}
+.btn kbd{border-color:color-mix(in srgb,currentColor 40%,transparent);background:none;color:inherit;opacity:.8}
+#top .btn{height:28px;padding:0 12px;gap:6px}#top .btn .ic svg{width:14px;height:14px}
 
 /* topbar */
 #top{position:relative;display:flex;align-items:center;gap:8px;padding:0 12px;overflow:hidden;background:var(--panel);border-bottom:1px solid var(--line)}
@@ -85,7 +86,7 @@ body.dragging{user-select:none}
 .art .grid{stroke:var(--line);stroke-dasharray:3 4}.art .wick{stroke:var(--line2)}.art .up{fill:var(--gain);opacity:.6}.art .dn{fill:var(--loss);opacity:.6}.art .line{stroke:var(--accent)}
 
 /* explorer */
-#tree{flex:1;overflow:auto;padding:4px 0}#tree:focus-visible{outline-offset:-2px}
+#tree{position:relative;flex:1;overflow:auto;padding:4px 0}#tree:focus-visible{outline-offset:-2px}
 .row{--d:0;position:relative;display:flex;align-items:center;gap:6px;height:24px;padding:0 8px 0 calc(8px + var(--d)*14px);cursor:pointer;white-space:nowrap;
   background:repeating-linear-gradient(90deg,var(--line) 0 1px,transparent 1px 14px) 14px 0/max(0px,calc(var(--d)*14px - 13px)) 100% no-repeat}
 .row:hover{background-color:var(--hover)}.row.sel{background-color:var(--sel)}
@@ -96,7 +97,7 @@ body.dragging{user-select:none}
 .ft-dir,.ft-md,.ft-txt{color:var(--dim)}.ft-py{color:var(--accent)}.ft-json,.ft-yaml{color:var(--amber)}.ft-js,.ft-html,.ft-css,.ft-sh{color:var(--violet)}
 
 /* tabs */
-#tabrow{display:flex;align-items:center;min-width:0;background:var(--panel);border-bottom:1px solid var(--line)}#runacts{flex:none;padding:0 8px;gap:4px;border-left:1px solid var(--line);align-self:stretch;align-items:center}
+#tabrow{display:flex;align-items:center;min-width:0;background:var(--panel);border-bottom:1px solid var(--line)}
 #tabs{flex:1;min-width:0;align-self:stretch;display:flex;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
 .tab{position:relative;display:flex;align-items:center;gap:7px;flex:none;max-width:220px;padding:0 6px 0 12px;border-right:1px solid var(--line);color:var(--dim);cursor:pointer;white-space:nowrap;font-size:12px}
 .tab:hover{color:var(--text)}.tab.on{background:var(--bg);color:var(--text);box-shadow:0 1px 0 var(--bg)}
