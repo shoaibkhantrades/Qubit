@@ -1,5 +1,42 @@
 {
-  "monaco-editor": { "version": "0.52.2", "extract": ["min/vs"] },
-  "@xterm/xterm": { "version": "5.5.0", "extract": ["lib", "css"] },
-  "@xterm/addon-fit": { "version": "0.10.0", "extract": ["lib"] }
+  "monaco-editor": {
+    "version": "0.52.2",
+    "extract": [
+      "min/vs"
+    ]
+  },
+  "@xterm/xterm": {
+    "version": "5.5.0",
+    "extract": [
+      "lib",
+      "css"
+    ]
+  },
+  "@xterm/addon-fit": {
+    "version": "0.10.0",
+    "extract": [
+      "lib"
+    ]
+  },
+  "@fontsource/space-grotesk": {
+    "version": "5.3.0",
+    "extract": [
+      "files/space-grotesk-latin-500-normal.woff2",
+      "files/space-grotesk-latin-700-normal.woff2"
+    ]
+  },
+  "@fontsource/inter": {
+    "version": "5.3.0",
+    "extract": [
+      "files/inter-latin-400-normal.woff2",
+      "files/inter-latin-500-normal.woff2"
+    ]
+  },
+  "@fontsource/jetbrains-mono": {
+    "version": "5.3.0",
+    "extract": [
+      "files/jetbrains-mono-latin-400-normal.woff2",
+      "files/jetbrains-mono-latin-500-normal.woff2"
+    ]
+  }
 }

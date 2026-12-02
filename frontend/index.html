@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="qubit-token" content="__TOKEN__">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="dark light">
+<script>try{document.documentElement.dataset.theme=localStorage.getItem("qubit.theme")==="light"?"light":"dark"}catch(e){}</script>
 <title>Qubit</title>
 <link rel="stylesheet" href="/vendor/@xterm/xterm/css/xterm.css">
 <link rel="stylesheet" href="/static/app.css">
@@ -17,9 +18,10 @@
 <!-- <i data-i="name"> placeholders become inline SVG icons (icon map in app.js); data-k / title "Mod+X" are localised to Ctrl/Cmd -->
 <div id="app" data-s="idle">
   <header id="top">
-    <div class="brand"><i data-i="logo"></i>Qubit</div>
+    <div class="brand"><i data-i="logo" class="tile"></i>Qubit</div>
     <span id="crumb"></span>
     <span class="sp"></span>
+    <button id="theme" class="ib" aria-label="Switch theme"></button>
     <span id="runinfo" class="pill" data-s="idle" role="status"><i class="dot"></i><span id="runtxt">Idle</span></span>
   </header>
   <main id="main">
@@ -33,10 +35,11 @@
       <div id="editor-wrap">
         <div id="editor"></div>
         <div id="empty"><div class="welcome">
-          <i data-i="logo" class="big"></i><h1>Open a file</h1>
+          <i data-i="logo" class="tile big"></i><h1>Open a file</h1>
           <p>Pick a script in the explorer, or start a new one.</p>
           <button id="w-new" class="btn primary"><i data-i="file-plus"></i>New file</button>
           <ul class="keys"><li>Run current file<kbd data-k="Mod+Enter"></kbd></li><li>Save<kbd data-k="Mod+S"></kbd></li><li>Rename selected file<kbd data-k="F2"></kbd></li><li>Leave Results fullscreen<kbd data-k="Esc"></kbd></li></ul>
+          <p class="by">Real quant. Real results. Nothing hidden. &middot; Shoaib Khan</p>
         </div></div>
       </div>
       <div class="split h" role="separator" aria-orientation="horizontal" aria-label="Resize bottom panel" tabindex="0" data-var="--bottom-h" data-axis="y" data-sign="-1"></div>

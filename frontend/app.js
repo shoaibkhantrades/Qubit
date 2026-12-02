@@ -19,6 +19,7 @@ const ICONS = {
   'file-plus': '<path d="M4 1.8h5l3.2 3.2v9.2H4zM9 1.8V5h3.2M8.1 8v4M6.1 10h4"/>', 'folder-plus': '<path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3.3l1.4 1.5H13c.7 0 1.2.5 1.2 1.2v6.3c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2zM8 7v4M6 9h4"/>',
   chev: '<path d="M6 3.5 10.5 8 6 12.5"/>', x: '<path d="M4 4l8 8M12 4l-8 8"/>', pencil: '<path d="M2.5 13.5l.6-3.2 7.4-7.4 2.6 2.6-7.4 7.4zM9 4.4l2.6 2.6"/>',
   trash: '<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.4 4.5l.6 8.7h6l.6-8.7M7 7v4M9 7v4"/>', copy: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.2"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/>',
+  sun: '<circle cx="8" cy="8" r="2.8"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/>', moon: '<path d="M13 9.6A5.6 5.6 0 0 1 6.4 3a5.6 5.6 0 1 0 6.6 6.6z"/>',
   ban: '<circle cx="8" cy="8" r="5.6"/><path d="M4 12 12 4"/>', expand: '<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>', shrink: '<path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5"/>',
   popout: '<path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/>',
   terminal: '<rect x="1.8" y="3" width="12.4" height="10" rx="1.4"/><path d="M4.8 6.6 7 8.2 4.8 9.8M8.6 10.2h2.8"/>', prompt: '<path d="M3 4.5 7 8l-4 3.5M8.5 12h4.5"/>',
@@ -114,10 +115,10 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#results').cla
 
 // ---- console (xterm.js, read-only); colours come from the --a0..--a15 tokens ----
 const MONO = C('mono');
-const term = new Terminal({
-  disableStdin: true, convertEol: true, scrollback: 100000, fontFamily: MONO, fontSize: 13, lineHeight: 1.25, cursorBlink: false, minimumContrastRatio: 4.5,
-  theme: { background: C('ink'), foreground: C('text'), selectionBackground: C('accent') + '55', cursor: C('ink'), ...Object.fromEntries(['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white', 'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite'].map((k, i) => [k, C('a' + i)])) },
-});
+await Promise.all(['400 13px "JetBrains Mono"', '500 13px "JetBrains Mono"', '400 13px Inter', '500 13px Inter', '700 16px "Space Grotesk"'].map((f) => document.fonts.load(f))).catch(() => {}); // vendored fonts must be ready before xterm/Monaco measure glyphs
+const ANSI = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white', 'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite'];
+const termTheme = () => ({ background: C('ink'), foreground: C('text'), selectionBackground: C('accent') + '55', cursor: C('ink'), ...Object.fromEntries(ANSI.map((k, i) => [k, C('a' + i)])) });
+const term = new Terminal({ disableStdin: true, convertEol: true, scrollback: 100000, fontFamily: MONO, fontSize: 13, fontWeight: '400', fontWeightBold: '500', lineHeight: 1.25, cursorBlink: false, minimumContrastRatio: 4.5, theme: termTheme() });
 const fit = new FitAddon.FitAddon();
 term.loadAddon(fit);
 term.open($('#p-console'));
@@ -144,7 +145,7 @@ $('#btabs').onkeydown = (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.ke
 // ---- Monaco: theme built from the same tokens ----
 await new Promise((res) => { require.config({ paths: { vs: '/vendor/monaco-editor/min/vs' } }); require(['vs/editor/editor.main'], res); });
 const rule = (token, k, fontStyle) => ({ token, foreground: C(k).slice(1), ...(fontStyle && { fontStyle }) });
-monaco.editor.defineTheme('qubit', {
+const defineTheme = (name) => monaco.editor.defineTheme(name, {
   base: C('monaco-base'), inherit: true,
   rules: [rule('keyword', 'syn-kw'), rule('string', 'syn-str'), rule('string.escape', 'syn-str'), rule('number', 'syn-num'), rule('comment', 'syn-com', 'italic'), rule('tag', 'syn-dec'), rule('identifier', 'text'),
     rule('delimiter', 'dim'), rule('string.key.json', 'syn-key'), rule('string.value.json', 'syn-str'), rule('keyword.json', 'syn-kw'), rule('type', 'syn-key')],
@@ -158,9 +159,9 @@ monaco.editor.defineTheme('qubit', {
     'input.background': C('ink'), 'focusBorder': C('accent'), 'list.hoverBackground': C('hover'), 'list.activeSelectionBackground': C('hover'), 'scrollbarSlider.background': C('line2') + '80', 'scrollbarSlider.hoverBackground': C('line2'),
     'minimap.background': C('bg'), 'editorOverviewRuler.border': '#0000', 'editorError.foreground': C('loss'), 'editorWarning.foreground': C('accent'),
   },
-});
+}) || name;
 const editor = monaco.editor.create($('#editor'), {
-  model: null, theme: 'qubit', automaticLayout: true, fontFamily: MONO, fontSize: 13.5, lineHeight: 21, fontLigatures: false, minimap: { enabled: false }, scrollBeyondLastLine: false,
+  model: null, theme: (defineTheme('qubit-' + root.dataset.theme), 'qubit-' + root.dataset.theme), automaticLayout: true, fontFamily: MONO, fontSize: 13.5, lineHeight: 21, fontLigatures: false, minimap: { enabled: false }, scrollBeyondLastLine: false,
   tabSize: 4, insertSpaces: true, renderWhitespace: 'selection', cursorWidth: 2, cursorBlinking: 'smooth', cursorSmoothCaretAnimation: 'off', renderLineHighlight: 'line', padding: { top: 10, bottom: 10 },
   guides: { bracketPairs: 'active', indentation: true }, bracketPairColorization: { enabled: true }, overviewRulerBorder: false, smoothScrolling: true, scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10 },
 });
@@ -171,6 +172,16 @@ addEventListener('keydown', (e) => {
   if (e.defaultPrevented || !(e.ctrlKey || e.metaKey)) return;
   if (e.key === 's') { e.preventDefault(); saveActive(); } else if (e.key === 'Enter') { e.preventDefault(); runCurrent(); }
 });
+
+// ---- theme: dark (primary) / light; tokens switch via <html data-theme>, then Monaco + xterm are rebuilt from them ----
+function applyTheme(mode) {
+  root.dataset.theme = mode;
+  try { localStorage.setItem('qubit.theme', mode); } catch { /* storage blocked */ }
+  const b = $('#theme'); b.replaceChildren(ic(mode === 'dark' ? 'sun' : 'moon')); b.title = b.ariaLabel = `Switch to ${mode === 'dark' ? 'light' : 'dark'} mode`;
+  term.options.theme = termTheme(); defineTheme('qubit-' + mode); monaco.editor.setTheme('qubit-' + mode);
+}
+$('#theme').onclick = () => applyTheme(root.dataset.theme === 'dark' ? 'light' : 'dark');
+applyTheme(root.dataset.theme);
 
 // ---- tabs / files ----
 const tabs = new Map(); // path -> {path, model, savedVer, dirty, view}
