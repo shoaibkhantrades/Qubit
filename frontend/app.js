@@ -12,7 +12,6 @@ const C = (n) => getComputedStyle(root).getPropertyValue('--' + n).trim(); // de
 
 // ---- icons: 16px stroke icons, one map, no sprite ----
 const ICONS = {
-  logo: '<path d="M3.2 4.2 7 8l-3.8 3.8"/><path d="M8.6 12.2l1.7-2.4 1.5 1.3 2.2-3.3"/>',
   play: '<path d="M4.5 2.8v10.4l8.5-5.2z" fill="currentColor" stroke="none"/>', stop: '<rect x="3.5" y="3.5" width="9" height="9" rx="1.2" fill="currentColor" stroke="none"/>',
   file: '<path d="M4 1.8h5l3.2 3.2v9.2H4zM9 1.8V5h3.2"/>', code: '<path d="M4 1.8h5l3.2 3.2v9.2H4zM9 1.8V5h3.2M6.6 8.4 5.4 9.8l1.2 1.4M9.4 8.4l1.2 1.4-1.2 1.4"/>', text: '<path d="M4 1.8h5l3.2 3.2v9.2H4zM9 1.8V5h3.2M6 8.2h4M6 10.2h4M6 12.2h2.4"/>',
   folder: '<path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3.3l1.4 1.5H13c.7 0 1.2.5 1.2 1.2v6.3c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z"/>',

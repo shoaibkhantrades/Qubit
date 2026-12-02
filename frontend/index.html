@@ -18,11 +18,11 @@
 <!-- <i data-i="name"> placeholders become inline SVG icons (icon map in app.js); data-k / title "Mod+X" are localised to Ctrl/Cmd -->
 <div id="app" data-s="idle">
   <header id="top">
-    <div class="brand"><i data-i="logo" class="tile"></i>Qubit</div>
+    <div class="brand wm"><b>Q</b>ubit</div>
     <span id="crumb"></span>
     <span class="sp"></span>
+    <button id="theme" class="ib" aria-label="Switch theme"></button>
     <span id="runinfo" class="pill" data-s="idle" role="status"><i class="dot"></i><span id="runtxt">Idle</span></span>
-    <span class="seg"><button id="run" class="btn primary" title="Run current file (Mod+Enter)"><i data-i="play"></i>Run</button><button id="stop" class="btn stop sq" title="Stop the running script" aria-label="Stop" disabled><i data-i="stop"></i></button></span>
   </header>
   <main id="main">
     <aside id="explorer" aria-label="Explorer">
@@ -31,11 +31,11 @@
     </aside>
     <div class="split v" role="separator" aria-orientation="vertical" aria-label="Resize explorer" tabindex="0" data-var="--explorer-w" data-axis="x" data-sign="1"></div>
     <section id="center">
-      <div id="tabrow"><div id="tabs" role="tablist" aria-label="Open files"></div></div>
+      <div id="tabrow"><div id="tabs" role="tablist" aria-label="Open files"></div><span class="seg"><button id="run" class="btn primary" title="Run current file (Mod+Enter)"><i data-i="play"></i>Run</button><button id="stop" class="btn stop sq" title="Stop the running script" aria-label="Stop" disabled><i data-i="stop"></i></button></span></div>
       <div id="editor-wrap">
         <div id="editor"></div>
         <div id="empty"><div class="welcome">
-          <i data-i="logo" class="tile big"></i><h1>Open a file</h1>
+          <div class="wm big" aria-hidden="true"><b>Q</b>ubit</div><h1>Open a file</h1>
           <p class="code"># pick a script, press Run, read the numbers</p>
           <button id="w-new" class="btn primary"><i data-i="file-plus"></i>New file</button>
           <ul class="keys"><li>Run current file<kbd data-k="Mod+Enter"></kbd></li><li>Save<kbd data-k="Mod+S"></kbd></li><li>Rename selected file<kbd data-k="F2"></kbd></li><li>Leave Output fullscreen<kbd data-k="Esc"></kbd></li></ul>
@@ -62,7 +62,7 @@
       </div></div>
     </aside>
   </main>
-  <footer id="status"><span id="st-conn" data-s="idle"><i class="dot"></i>Connecting</span><span id="st-py"></span><span class="sp"></span><span id="st-lang"></span><span id="st-pos"></span><span>UTF-8</span><span>LF</span><span id="st-run" data-s="idle">Idle</span><button id="theme" class="ib" aria-label="Switch theme"></button></footer>
+  <footer id="status"><span id="st-conn" data-s="idle"><i class="dot"></i>Connecting</span><span id="st-py"></span><span class="sp"></span><span id="st-lang"></span><span id="st-pos"></span><span>UTF-8</span><span>LF</span><span id="st-run" data-s="idle">Idle</span></footer>
 </div>
 <dialog id="dlg" aria-labelledby="dlg-t"><form method="dialog"><h2 id="dlg-t"></h2><p id="dlg-m"></p><input id="dlg-i" aria-labelledby="dlg-t" spellcheck="false" autocomplete="off"><div class="btns"><button type="button" id="dlg-x" class="btn">Cancel</button><button id="dlg-ok" class="btn" value="ok">OK</button></div></form></dialog>
 <div id="ctx" role="menu" hidden></div>
