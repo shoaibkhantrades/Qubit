@@ -21,10 +21,10 @@
     <div class="brand"><i data-i="logo" class="tile"></i>Qubit</div>
     <span id="crumb"></span>
     <span class="sp"></span>
-    <button id="run" class="btn primary" title="Run current file (Mod+Enter)"><i data-i="play"></i>Run<kbd data-k="Mod+Enter"></kbd></button>
-    <button id="stop" class="btn stop" title="Stop the running script" disabled><i data-i="stop"></i>Stop</button>
     <span id="runinfo" class="pill" data-s="idle" role="status"><i class="dot"></i><span id="runtxt">Idle</span></span>
     <button id="theme" class="ib" aria-label="Switch theme"></button>
+    <button id="run" class="btn primary" title="Run current file (Mod+Enter)"><i data-i="play"></i>Run</button>
+    <button id="stop" class="btn stop sq" title="Stop the running script" aria-label="Stop" disabled><i data-i="stop"></i></button>
   </header>
   <main id="main">
     <aside id="explorer" aria-label="Explorer">
@@ -40,7 +40,7 @@
           <i data-i="logo" class="tile big"></i><h1>Open a file</h1>
           <p>Pick a script in the explorer, or start a new one.</p>
           <button id="w-new" class="btn primary"><i data-i="file-plus"></i>New file</button>
-          <ul class="keys"><li>Run current file<kbd data-k="Mod+Enter"></kbd></li><li>Save<kbd data-k="Mod+S"></kbd></li><li>Rename selected file<kbd data-k="F2"></kbd></li><li>Leave Results fullscreen<kbd data-k="Esc"></kbd></li></ul>
+          <ul class="keys"><li>Run current file<kbd data-k="Mod+Enter"></kbd></li><li>Save<kbd data-k="Mod+S"></kbd></li><li>Rename selected file<kbd data-k="F2"></kbd></li><li>Leave Output fullscreen<kbd data-k="Esc"></kbd></li></ul>
           <p class="by">Real quant. Real results. Nothing hidden. &middot; Shoaib Khan</p>
         </div></div>
       </div>
@@ -50,17 +50,17 @@
           <span role="tablist" aria-label="Panels"><button data-p="console" class="btab on" role="tab" aria-selected="true"><i data-i="terminal"></i>Console</button><button data-p="problems" class="btab" role="tab" aria-selected="false" tabindex="-1"><i data-i="alert"></i>Problems</button><button data-p="terminal" class="btab" role="tab" aria-selected="false" tabindex="-1"><i data-i="prompt"></i>Terminal</button></span>
           <span class="acts" id="con-acts"><button id="copy" class="ib" title="Copy console output" aria-label="Copy console output"><i data-i="copy"></i></button><button id="clear" class="ib" title="Clear console" aria-label="Clear console"><i data-i="ban"></i></button></span>
         </div>
-        <div id="p-console" class="pane"><div id="con-empty" class="empty"><i data-i="terminal"></i><b>Output appears here</b><small>Run a .py file with <kbd data-k="Mod+Enter"></kbd></small></div></div>
+        <div id="p-console" class="pane"><div id="con-empty" class="empty"><i data-i="terminal"></i><b>Console is empty</b><small>Run a .py file with <kbd data-k="Mod+Enter"></kbd></small></div></div>
         <div id="p-problems" class="pane" hidden><div class="empty"><i data-i="check"></i><b>No problems detected</b><small>Ruff diagnostics arrive in Phase 7</small></div></div>
         <div id="p-terminal" class="pane" hidden><div class="empty"><i data-i="prompt"></i><b>Terminal</b><small>An interactive terminal arrives in Phase 7</small></div></div>
       </div>
     </section>
-    <div class="split v" role="separator" aria-orientation="vertical" aria-label="Resize results" tabindex="0" data-var="--results-w" data-axis="x" data-sign="-1"></div>
-    <aside id="results" aria-label="Results">
-      <div class="bar"><span>Results</span><span class="acts"><button id="popout" class="ib" disabled title="Pop-out window: coming in a later phase" aria-label="Pop out (coming later)"><i data-i="popout"></i></button><button id="full" class="ib" title="Fullscreen (Esc to exit)" aria-label="Toggle fullscreen" aria-pressed="false"><i data-i="expand"></i></button></span></div>
+    <div class="split v" role="separator" aria-orientation="vertical" aria-label="Resize output" tabindex="0" data-var="--results-w" data-axis="x" data-sign="-1"></div>
+    <aside id="results" aria-label="Output">
+      <div class="bar"><span>Output</span><span class="acts"><button id="popout" class="ib" disabled title="Pop-out window: coming in a later phase" aria-label="Pop out (coming later)"><i data-i="popout"></i></button><button id="full" class="ib" title="Fullscreen (Esc to exit)" aria-label="Toggle fullscreen" aria-pressed="false"><i data-i="expand"></i></button></span></div>
       <div id="results-body"><div class="empty">
-        <svg class="art" viewBox="0 0 140 84" aria-hidden="true"><path class="grid" d="M0 14h140M0 42h140M0 70h140"/><path class="wick" d="M26 22v44M54 14v40M82 30v46M110 8v38"/><rect class="up" x="21" y="34" width="10" height="22" rx="1"/><rect class="dn" x="49" y="22" width="10" height="24" rx="1"/><rect class="up" x="77" y="42" width="10" height="26" rx="1"/><rect class="dn" x="105" y="16" width="10" height="22" rx="1"/><path class="line" d="M4 64 30 50l24-8 28 14 26-20 26-14 4-2"/></svg>
-        <b>Results appear here</b><small>Tables and charts from your scripts will show up in this panel</small>
+        <svg class="art" viewBox="0 0 160 96" aria-hidden="true"><path class="grid" d="M14 24h140M14 44h140M14 64h140"/><path class="ax" d="M14 6v78h140"/><rect class="bar" x="22" y="78" width="9" height="6" rx="1"/><rect class="bar" x="34" y="72" width="9" height="12" rx="1"/><rect class="bar" x="46" y="62" width="9" height="22" rx="1"/><rect class="bar" x="58" y="48" width="9" height="36" rx="1"/><rect class="bar" x="70" y="32" width="9" height="52" rx="1"/><rect class="bar" x="82" y="24" width="9" height="60" rx="1"/><rect class="bar" x="94" y="38" width="9" height="46" rx="1"/><rect class="bar" x="106" y="54" width="9" height="30" rx="1"/><rect class="bar" x="118" y="68" width="9" height="16" rx="1"/><rect class="bar" x="130" y="76" width="9" height="8" rx="1"/><path class="curve" d="M20 82C44 80 56 24 82 24s40 56 66 58"/><path class="mean" d="M82 10v74"/></svg>
+        <b>Nothing to plot yet</b><small>Tables and charts from your scripts appear here</small>
       </div></div>
     </aside>
   </main>
