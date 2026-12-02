@@ -12,7 +12,7 @@ const C = (n) => getComputedStyle(root).getPropertyValue('--' + n).trim(); // de
 
 // ---- icons: 16px stroke icons, one map, no sprite ----
 const ICONS = {
-  logo: '<circle cx="7.4" cy="7.4" r="5.4"/><path d="M4.6 8.8 6.4 6.8 8 8.2 10.2 5.6M10.9 10.9 14 14"/>',
+  logo: '<path d="M3.2 4.2 7 8l-3.8 3.8"/><path d="M8.6 12.2l1.7-2.4 1.5 1.3 2.2-3.3"/>',
   play: '<path d="M4.5 2.8v10.4l8.5-5.2z" fill="currentColor" stroke="none"/>', stop: '<rect x="3.5" y="3.5" width="9" height="9" rx="1.2" fill="currentColor" stroke="none"/>',
   file: '<path d="M4 1.8h5l3.2 3.2v9.2H4zM9 1.8V5h3.2"/>', code: '<path d="M4 1.8h5l3.2 3.2v9.2H4zM9 1.8V5h3.2M6.6 8.4 5.4 9.8l1.2 1.4M9.4 8.4l1.2 1.4-1.2 1.4"/>', text: '<path d="M4 1.8h5l3.2 3.2v9.2H4zM9 1.8V5h3.2M6 8.2h4M6 10.2h4M6 12.2h2.4"/>',
   folder: '<path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3.3l1.4 1.5H13c.7 0 1.2.5 1.2 1.2v6.3c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z"/>',
@@ -213,7 +213,7 @@ function activate(path) {
   const t = tabs.get(path);
   editor.setModel(t ? t.model : null);
   if (t?.view) editor.restoreViewState(t.view);
-  $('#empty').hidden = !!t; $('#crumb').textContent = t ? path.replaceAll('/', '  ›  ') : '';
+  $('#empty').hidden = !!t; $('#crumb').textContent = t ? 'workspace  ›  ' + path.replaceAll('/', '  ›  ') : '';
   $('#st-lang').textContent = t ? LANG_NAME[t.model.getLanguageId()] : ''; if (!t) $('#st-pos').textContent = '';
   if (t) { sel = { path, dir: false }; for (let d = dirname(path); d; d = dirname(d)) expanded.add(d); editor.focus(); }
   drawTabs(); renderTree();
