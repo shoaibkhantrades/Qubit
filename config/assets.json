@@ -1,0 +1,5 @@
+{
+  "monaco-editor": { "version": "0.52.2", "extract": ["min/vs"] },
+  "@xterm/xterm": { "version": "5.5.0", "extract": ["lib", "css"] },
+  "@xterm/addon-fit": { "version": "0.10.0", "extract": ["lib"] }
+}

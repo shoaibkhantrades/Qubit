@@ -1,0 +1,241 @@
+"""Qubit local server: FastAPI + WebSocket. Loopback only; Host/Origin checked; token required."""
+import asyncio, mimetypes, os, secrets, shutil, signal, socket, sys, webbrowser
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import uvicorn
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import FRONTEND, VENDOR, WORKSPACE, __version__
+from .paths import PathError, safe_path
+from .runner import Runner, kill_children_on_exit
+
+MAX_BODY = 2_000_000
+for _ext, _mt in ((".js", "text/javascript"), (".mjs", "text/javascript"), (".css", "text/css"),
+                  (".json", "application/json"), (".map", "application/json"), (".ttf", "font/ttf")):
+    mimetypes.add_type(_mt, _ext)  # Windows registry can map .js to text/plain, which breaks ES modules
+
+
+class FileBody(BaseModel):
+    path: str
+    content: str = ""
+
+
+class CreateBody(BaseModel):
+    path: str
+    dir: bool = False
+
+
+class RenameBody(BaseModel):
+    src: str
+    dst: str
+
+
+def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, frontend: Path = FRONTEND) -> FastAPI:
+    workspace = workspace.resolve()
+    workspace.mkdir(parents=True, exist_ok=True)
+    vendor.mkdir(parents=True, exist_ok=True)
+    runner = Runner(workspace)
+    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    origins = {f"http://{h}" for h in hosts}
+
+    def trusted(headers) -> bool:  # blocks DNS-rebinding (Host) and cross-site requests (Origin)
+        origin = headers.get("origin")
+        return headers.get("host") in hosts and (origin is None or origin in origins)
+
+    def authed(tok: str) -> bool:
+        return bool(tok) and secrets.compare_digest(tok.encode(), token.encode())
+
+    @asynccontextmanager
+    async def lifespan(_):
+        yield
+        runner.stop()
+
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.runner = runner
+
+    @app.middleware("http")
+    async def guard(req: Request, call_next):
+        path = req.url.path
+        if not trusted(req.headers):
+            return JSONResponse({"error": "bad host or origin"}, 403)
+        if path.startswith("/api/") and path != "/api/health" and not authed(req.headers.get("x-qubit-token", "")):
+            return JSONResponse({"error": "invalid token"}, 401)
+        if req.method in ("POST", "PUT", "PATCH"):
+            n = req.headers.get("content-length", "")
+            if not n.isdigit() or int(n) > MAX_BODY:
+                return JSONResponse({"error": f"body missing length or larger than {MAX_BODY} bytes"}, 413)
+        resp = await call_next(req)
+        resp.headers.update({"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff",
+                             "Referrer-Policy": "no-referrer"})
+        return resp
+
+    def P(rel: str) -> Path:
+        try:
+            return safe_path(workspace, rel)
+        except PathError as e:
+            raise HTTPException(400, str(e))
+
+    def walk(d: Path, base: str = "") -> list:
+        out = []
+        for e in sorted(os.scandir(d), key=lambda e: (not e.is_dir(follow_symlinks=False), e.name.lower())):
+            if e.name.startswith(".") or e.name == "__pycache__" or e.is_symlink() or e.is_junction():
+                continue
+            rel = base + e.name
+            node = {"name": e.name, "path": rel, "dir": e.is_dir()}
+            if node["dir"]:
+                node["children"] = walk(Path(e.path), rel + "/")
+            out.append(node)
+        return out
+
+    @app.get("/", response_class=HTMLResponse)
+    def index(t: str = ""):
+        if not authed(t):
+            return HTMLResponse("<h3>Qubit</h3><p>Open the URL printed by <code>qubit start</code> "
+                                "(it contains a per-session token).</p>", status_code=403)
+        return (frontend / "index.html").read_text("utf-8").replace("__TOKEN__", token)
+
+    @app.get("/api/health")
+    def health():
+        return {"ok": True, "version": __version__, "python": sys.version.split()[0], "running": runner.busy}
+
+    @app.get("/api/tree")
+    def tree():
+        return walk(workspace)
+
+    @app.get("/api/file")
+    def read_file(path: str):
+        p = P(path)
+        if not p.is_file():
+            raise HTTPException(404, "not a file")
+        if p.stat().st_size > MAX_BODY:
+            raise HTTPException(413, "file too large")
+        try:
+            return {"content": p.read_text("utf-8")}
+        except UnicodeDecodeError:
+            raise HTTPException(415, "not a UTF-8 text file")
+
+    @app.put("/api/file")
+    def write_file(b: FileBody):
+        p = P(b.path)
+        if p == workspace or p.is_dir():
+            raise HTTPException(400, "not a file path")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(p.name + ".qubit-tmp")
+        tmp.write_bytes(b.content.replace("\r\n", "\n").encode("utf-8"))  # workspace files are always LF
+        os.replace(tmp, p)
+        return {"ok": True}
+
+    @app.post("/api/create")
+    def create(b: CreateBody):
+        p = P(b.path)
+        if p == workspace or p.exists():
+            raise HTTPException(409, "already exists")
+        if b.dir:
+            p.mkdir(parents=True)
+        else:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.touch()
+        return {"ok": True}
+
+    @app.post("/api/rename")
+    def rename(b: RenameBody):
+        s, d = P(b.src), P(b.dst)
+        if s == workspace or not s.exists():
+            raise HTTPException(404, "source not found")
+        if d == workspace or (d.exists() and not s.samefile(d)):  # samefile: case-only rename on Windows
+            raise HTTPException(409, "destination exists")
+        d.parent.mkdir(parents=True, exist_ok=True)
+        s.rename(d)
+        return {"ok": True}
+
+    @app.delete("/api/file")
+    def delete(path: str):
+        p = P(path)
+        if p == workspace or not p.exists():
+            raise HTTPException(404, "not found")
+        shutil.rmtree(p) if p.is_dir() else p.unlink()
+        return {"ok": True}
+
+    @app.websocket("/ws")
+    async def ws_endpoint(ws: WebSocket):
+        if not trusted(ws.headers) or not authed(ws.query_params.get("token", "")):
+            await ws.close(code=1008)
+            return
+        await ws.accept()
+
+        async def send(m: dict):
+            try:
+                await ws.send_json(m)
+            except Exception:  # client already gone
+                pass
+
+        task = None
+        try:
+            while True:
+                try:
+                    m = await ws.receive_json()
+                    kind = m.get("type")
+                except (ValueError, KeyError, AttributeError):
+                    await send({"type": "error", "message": "invalid message"})
+                    continue
+                if kind == "run":
+                    if runner.busy or (task and not task.done()):
+                        await send({"type": "error", "message": "A run is already in progress"})
+                        continue
+                    try:
+                        p = P(m.get("path", ""))
+                    except HTTPException as e:
+                        await send({"type": "error", "message": e.detail})
+                        continue
+                    if p.suffix != ".py" or not p.is_file():
+                        await send({"type": "error", "message": "Not a Python file"})
+                        continue
+                    task = asyncio.create_task(runner.run(p, send))
+                elif kind == "stop":
+                    runner.stop()
+                elif kind == "ping":
+                    await send({"type": "pong"})
+                else:
+                    await send({"type": "error", "message": f"unknown message type: {kind}"})
+        except WebSocketDisconnect:
+            pass
+        finally:  # browser closed or reloaded: never leave a child running
+            runner.stop()
+            if task:
+                await asyncio.gather(task, return_exceptions=True)
+
+    app.mount("/static", StaticFiles(directory=frontend), name="static")
+    app.mount("/vendor", StaticFiles(directory=vendor), name="vendor")
+    return app
+
+
+def serve(port: int = 0, open_browser: bool = True, workspace: Path = WORKSPACE) -> None:
+    token = secrets.token_urlsafe(24)
+    sock = None
+    for p in (port or 8765, 0):  # preferred port first, else any free port
+        s = socket.socket()
+        if os.name != "nt":
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(("127.0.0.1", p))
+            sock = s
+            break
+        except OSError:
+            s.close()
+    if sock is None:
+        sys.exit("ERROR: cannot bind any port on 127.0.0.1")
+    sock.listen(128)  # listening before the browser opens: early connections queue instead of failing
+    port = sock.getsockname()[1]
+    app = create_app(workspace, token, port)
+    kill_children_on_exit()
+    if hasattr(signal, "SIGHUP"):  # terminal closed: kill the running child, then exit
+        signal.signal(signal.SIGHUP, lambda *_: (app.state.runner.stop(), os._exit(0)))
+    url = f"http://127.0.0.1:{port}/?t={token}"
+    print(f"Qubit {__version__} running at {url}\nPress Ctrl+C to stop.", flush=True)
+    if open_browser:
+        webbrowser.open(url)
+    uvicorn.Server(uvicorn.Config(app, log_level="warning", ws_max_size=1_000_000, server_header=False)).run(sockets=[sock])

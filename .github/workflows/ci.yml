@@ -1,0 +1,25 @@
+name: ci
+on: [push, pull_request]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --locked
+      - run: uv run pytest -q
+      - name: Download frontend libraries (real npm download)
+        run: |
+          uv run python -m qubit assets || { echo "::error title=npm download failed::Frontend library download or sha512 check failed. See log above."; exit 1; }
+      - run: uv run python -m qubit doctor
+      - name: Server smoke test
+        run: uv run python tests/smoke.py

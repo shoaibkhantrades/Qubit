@@ -1,0 +1,12 @@
+.venv/
+.qubit/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+.DS_Store
+workspace/*
+!workspace/.gitkeep
+!workspace/examples/

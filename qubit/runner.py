@@ -1,0 +1,110 @@
+"""Run a user .py file in a subprocess, stream output, kill the whole process tree on stop."""
+import asyncio, atexit, codecs, os, shutil, signal, subprocess, sys, tempfile, time
+from pathlib import Path
+
+from . import ROOT
+
+WIN = os.name == "nt"
+
+
+class Runner:
+    def __init__(self, workspace: Path, python: str = sys.executable):
+        self.workspace, self.python, self.proc, self.stopped = workspace, python, None, False
+        atexit.register(self.stop)
+
+    @property
+    def busy(self) -> bool:
+        return self.proc is not None
+
+    async def run(self, script: Path, send) -> None:
+        """Run script; `send` is an async callable taking a message dict. Returns after the exit message."""
+        if self.busy:
+            raise RuntimeError("a run is already in progress")
+        run_dir = tempfile.mkdtemp(prefix="qubit-run-")  # QB_RUN_DIR; Phase 2 reads results from here before cleanup
+        env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1",
+               "FORCE_COLOR": "1", "QB_RUN_DIR": run_dir,
+               "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")]))}
+        kw = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if WIN
+              else {"start_new_session": True})  # own process group => killable as a tree
+        self.stopped, t0 = False, time.monotonic()
+        try:
+            self.proc = proc = subprocess.Popen([self.python, str(script)], cwd=self.workspace, env=env,
+                                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                                stderr=subprocess.PIPE, **kw)
+        except OSError as e:
+            shutil.rmtree(run_dir, ignore_errors=True)
+            await send({"type": "error", "message": f"Cannot start Python: {e}"})
+            return
+        loop = asyncio.get_running_loop()
+
+        async def pump(stream, name):
+            dec = codecs.getincrementaldecoder("utf-8")("replace")
+            while True:
+                chunk = await loop.run_in_executor(None, stream.read1, 65536)
+                text = dec.decode(chunk, final=not chunk)
+                if text:
+                    await send({"type": "output", "stream": name, "data": text})
+                if not chunk:
+                    return
+
+        try:
+            await send({"type": "started", "path": script.relative_to(self.workspace).as_posix()})
+            await asyncio.gather(pump(proc.stdout, "stdout"), pump(proc.stderr, "stderr"))
+            code = await loop.run_in_executor(None, proc.wait)
+            await send({"type": "exit", "code": code, "seconds": round(time.monotonic() - t0, 2),
+                        "stopped": self.stopped})
+        finally:
+            self.stop()
+            self.proc = None
+            shutil.rmtree(run_dir, ignore_errors=True)
+
+    def stop(self) -> bool:
+        p = self.proc
+        if p is None or p.poll() is not None:
+            return False
+        self.stopped = True
+        try:
+            if WIN:
+                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
+            else:
+                os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            p.kill()
+        return True
+
+
+def kill_children_on_exit() -> None:
+    """Windows: put this process in a kill-on-close Job Object so children die even if the server is killed."""
+    if not WIN:
+        return
+    try:
+        import ctypes as C
+        from ctypes import wintypes as W
+
+        class Basic(C.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", C.c_int64), ("PerJobUserTimeLimit", C.c_int64),
+                        ("LimitFlags", W.DWORD), ("MinimumWorkingSetSize", C.c_size_t),
+                        ("MaximumWorkingSetSize", C.c_size_t), ("ActiveProcessLimit", W.DWORD),
+                        ("Affinity", C.c_size_t), ("PriorityClass", W.DWORD), ("SchedulingClass", W.DWORD)]
+
+        class IO(C.Structure):
+            _fields_ = [(n, C.c_uint64) for n in ("r_ops", "w_ops", "o_ops", "r_bytes", "w_bytes", "o_bytes")]
+
+        class Ext(C.Structure):
+            _fields_ = [("Basic", Basic), ("Io", IO), ("ProcessMemoryLimit", C.c_size_t),
+                        ("JobMemoryLimit", C.c_size_t), ("PeakProcessMemoryUsed", C.c_size_t),
+                        ("PeakJobMemoryUsed", C.c_size_t)]
+
+        k = C.WinDLL("kernel32", use_last_error=True)
+        k.CreateJobObjectW.restype = W.HANDLE
+        k.GetCurrentProcess.restype = W.HANDLE
+        k.SetInformationJobObject.argtypes = [W.HANDLE, C.c_int, C.c_void_p, W.DWORD]
+        k.AssignProcessToJobObject.argtypes = [W.HANDLE, W.HANDLE]
+        job = k.CreateJobObjectW(None, None)
+        info = Ext()
+        info.Basic.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        k.SetInformationJobObject(job, 9, C.byref(info), C.sizeof(info))  # 9 = ExtendedLimitInformation
+        k.AssignProcessToJobObject(job, k.GetCurrentProcess())
+        globals()["_JOB"] = job  # keep the handle open for the life of the process
+    except Exception:
+        pass  # best effort; atexit + WebSocket-close handling still apply

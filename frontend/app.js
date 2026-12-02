@@ -1,0 +1,352 @@
+// Qubit frontend: vanilla ES module, no build step. Talks to /api/* and /ws with a per-session token.
+// Sections: helpers/icons | dialog, toast, menu | layout | console | Monaco | tabs/files | explorer | run/stop | boot
+const $ = (s) => document.querySelector(s);
+const h = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+if (!window.Terminal || !window.FitAddon || !window.require) {
+  document.body.innerHTML = '<pre class="fatal">Frontend libraries are missing.\nRun:  uv run qubit assets   (or: bash install.sh)\nThen reload this page.</pre>';
+  throw new Error('vendor libraries missing');
+}
+const TOKEN = $('meta[name=qubit-token]').content;
+const root = document.documentElement;
+const C = (n) => getComputedStyle(root).getPropertyValue('--' + n).trim(); // design tokens live in app.css :root
+
+// ---- icons: 16px stroke icons, one map, no sprite ----
+const ICONS = {
+  logo: '<circle cx="8" cy="8" r="6.2"/><ellipse cx="8" cy="8" rx="6.2" ry="2.4"/><path d="M8 1.8v12.4"/><circle cx="11.6" cy="4.6" r="1.2" fill="currentColor"/>',
+  play: '<path d="M4.5 2.8v10.4l8.5-5.2z" fill="currentColor" stroke="none"/>', stop: '<rect x="3.5" y="3.5" width="9" height="9" rx="1.2" fill="currentColor" stroke="none"/>',
+  file: '<path d="M4 1.8h5l3.2 3.2v9.2H4zM9 1.8V5h3.2"/>', code: '<path d="M4 1.8h5l3.2 3.2v9.2H4zM9 1.8V5h3.2M6.6 8.4 5.4 9.8l1.2 1.4M9.4 8.4l1.2 1.4-1.2 1.4"/>', text: '<path d="M4 1.8h5l3.2 3.2v9.2H4zM9 1.8V5h3.2M6 8.2h4M6 10.2h4M6 12.2h2.4"/>',
+  folder: '<path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3.3l1.4 1.5H13c.7 0 1.2.5 1.2 1.2v6.3c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z"/>',
+  'file-plus': '<path d="M4 1.8h5l3.2 3.2v9.2H4zM9 1.8V5h3.2M8.1 8v4M6.1 10h4"/>', 'folder-plus': '<path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3.3l1.4 1.5H13c.7 0 1.2.5 1.2 1.2v6.3c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2zM8 7v4M6 9h4"/>',
+  chev: '<path d="M6 3.5 10.5 8 6 12.5"/>', x: '<path d="M4 4l8 8M12 4l-8 8"/>', pencil: '<path d="M2.5 13.5l.6-3.2 7.4-7.4 2.6 2.6-7.4 7.4zM9 4.4l2.6 2.6"/>',
+  trash: '<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.4 4.5l.6 8.7h6l.6-8.7M7 7v4M9 7v4"/>', copy: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.2"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/>',
+  ban: '<circle cx="8" cy="8" r="5.6"/><path d="M4 12 12 4"/>', expand: '<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>', shrink: '<path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5"/>',
+  popout: '<path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/>',
+  terminal: '<rect x="1.8" y="3" width="12.4" height="10" rx="1.4"/><path d="M4.8 6.6 7 8.2 4.8 9.8M8.6 10.2h2.8"/>', prompt: '<path d="M3 4.5 7 8l-4 3.5M8.5 12h4.5"/>',
+  alert: '<circle cx="8" cy="8" r="5.8"/><path d="M8 4.8v3.6M8 10.9v.1"/>', check: '<circle cx="8" cy="8" r="5.8"/><path d="m5.4 8.2 1.8 1.8 3.4-3.6"/>',
+};
+const ic = (n, cls = '') => h('span', { className: 'ic ' + cls, innerHTML: `<svg viewBox="0 0 16 16" aria-hidden="true">${ICONS[n]}</svg>` });
+const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
+for (const e of document.querySelectorAll('i[data-i]')) e.replaceWith(ic(e.dataset.i, e.className));
+for (const e of document.querySelectorAll('[data-k]')) e.textContent = e.dataset.k.replace('Mod', MOD);
+for (const e of document.querySelectorAll('[title*=Mod]')) e.title = e.title.replace('Mod', MOD);
+
+async function api(url, method = 'GET', body) {
+  const r = await fetch(url, { method, headers: { 'X-Qubit-Token': TOKEN, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body && JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || j.error || r.statusText);
+  return j;
+}
+
+// ---- toast, dialog (replaces alert/prompt/confirm), context menu ----
+function toast(msg, kind = 'error') {
+  const t = h('div', { className: 'toast ' + kind, role: kind === 'error' ? 'alert' : 'status', onclick: () => t.remove() }, ic(kind === 'error' ? 'alert' : 'check'), h('span', { textContent: msg }));
+  const box = $('#toasts'); box.append(t); while (box.children.length > 4) box.firstChild.remove();
+  setTimeout(() => t.remove(), kind === 'error' ? 6000 : 2500);
+}
+const guard = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message); } };
+
+const dlg = $('#dlg');
+// ask({title, msg, value?, ok, danger}) -> true/false for confirm, trimmed string/null when `value` is given (input shown)
+function ask({ title, msg = '', value, ok = 'OK', danger }) {
+  return new Promise((res) => {
+    const inp = $('#dlg-i'), btn = $('#dlg-ok');
+    $('#dlg-t').textContent = title; $('#dlg-m').textContent = msg; $('#dlg-m').hidden = !msg;
+    inp.hidden = value === undefined; inp.value = value ?? '';
+    btn.textContent = ok; btn.className = 'btn ' + (danger ? 'danger' : 'primary');
+    dlg.returnValue = ''; dlg.onclose = () => res(dlg.returnValue === 'ok' ? (value === undefined ? true : inp.value.trim()) : value === undefined ? false : null);
+    dlg.showModal();
+    if (value !== undefined) { inp.focus(); inp.setSelectionRange(0, value.includes('.') ? value.lastIndexOf('.') : value.length); }
+  });
+}
+$('#dlg-x').onclick = () => dlg.close('cancel');
+dlg.onclick = (e) => { if (e.target === dlg) dlg.close('cancel'); };
+
+const ctx = $('#ctx'); let ctxBack = null;
+function closeMenu(back) { if (ctx.hidden) return; ctx.hidden = true; if (back) ctxBack?.focus(); }
+function menu(x, y, items) { // items: [icon, label, shortcut, fn, danger?]
+  ctxBack = document.activeElement;
+  ctx.replaceChildren(...items.map(([i, label, k, fn, bad]) => h('button', { role: 'menuitem', className: bad ? 'bad' : '', onclick: () => { closeMenu(); fn(); } }, ic(i), label, h('kbd', { textContent: k || '' }))));
+  ctx.hidden = false;
+  const r = ctx.getBoundingClientRect();
+  ctx.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + 'px'; ctx.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + 'px';
+  ctx.firstChild.focus();
+}
+ctx.onkeydown = (e) => {
+  const bs = [...ctx.children], i = bs.indexOf(document.activeElement);
+  if (e.key === 'Escape') { e.preventDefault(); closeMenu(true); } else if (e.key === 'Tab') { e.preventDefault(); closeMenu(true); }
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); bs[(i + (e.key === 'ArrowDown' ? 1 : bs.length - 1)) % bs.length].focus(); }
+};
+addEventListener('pointerdown', (e) => { if (!ctx.contains(e.target)) closeMenu(); }, true);
+addEventListener('blur', () => closeMenu()); addEventListener('resize', () => closeMenu());
+
+// ---- layout: resizable panels, persisted in localStorage ----
+const LK = 'qubit.layout.v2', VARS = { '--explorer-w': '240px', '--results-w': '380px', '--bottom-h': '260px' };
+const stored = (() => { try { return JSON.parse(localStorage.getItem(LK)) || {}; } catch { return {}; } })();
+for (const [k, v] of Object.entries(VARS)) root.style.setProperty(k, /^\d+(\.\d+)?px$/.test(stored[k]) ? stored[k] : v);
+const saveLayout = () => { try { localStorage.setItem(LK, JSON.stringify(Object.fromEntries(Object.keys(VARS).map((k) => [k, root.style.getPropertyValue(k)])))); } catch { /* storage blocked */ } };
+const px = (v) => parseFloat(getComputedStyle(root).getPropertyValue(v));
+function resize(s, size) { // keep the editor column >= 300px wide / 140px tall
+  const v = s.dataset.var, x = s.dataset.axis === 'x';
+  const max = x ? innerWidth - px(v === '--explorer-w' ? '--results-w' : '--explorer-w') - 302 : innerHeight - px('--top-h') - px('--status-h') - 34 - 141;
+  root.style.setProperty(v, Math.max(v === '--bottom-h' ? 100 : 160, Math.min(max, size)) + 'px');
+}
+for (const s of document.querySelectorAll('.split')) {
+  const v = s.dataset.var, ax = s.dataset.axis === 'x' ? 'clientX' : 'clientY', sign = +s.dataset.sign;
+  s.onpointerdown = (e) => {
+    const start = e[ax], size = px(v);
+    s.setPointerCapture(e.pointerId); s.classList.add('drag'); document.body.classList.add('dragging');
+    s.onpointermove = (ev) => resize(s, size + sign * (ev[ax] - start));
+    s.onpointerup = () => { s.onpointermove = s.onpointerup = null; s.classList.remove('drag'); document.body.classList.remove('dragging'); saveLayout(); };
+  };
+  s.ondblclick = () => { root.style.setProperty(v, VARS[v]); saveLayout(); };
+  s.onkeydown = (e) => { // arrow keys resize toward the arrow's direction
+    const d = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key]; if (!d) return;
+    e.preventDefault(); resize(s, px(v) + sign * d * 16); saveLayout();
+  };
+}
+const clampAll = () => document.querySelectorAll('.split').forEach((s) => resize(s, px(s.dataset.var)));
+clampAll(); addEventListener('resize', clampAll); // stored/dragged sizes never squeeze the editor below its minimum
+$('#full').onclick = () => {
+  const f = $('#results').classList.toggle('full'), b = $('#full');
+  b.replaceChildren(ic(f ? 'shrink' : 'expand')); b.title = f ? 'Exit fullscreen (Esc)' : 'Fullscreen (Esc to exit)'; b.setAttribute('aria-pressed', f);
+};
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#results').classList.contains('full') && !dlg.open && ctx.hidden) $('#full').click(); });
+
+// ---- console (xterm.js, read-only); colours come from the --a0..--a15 tokens ----
+const MONO = C('mono');
+const term = new Terminal({
+  disableStdin: true, convertEol: true, scrollback: 100000, fontFamily: MONO, fontSize: 13, lineHeight: 1.25, cursorBlink: false, minimumContrastRatio: 4.5,
+  theme: { background: C('ink'), foreground: C('text'), selectionBackground: C('accent') + '55', cursor: C('ink'), ...Object.fromEntries(['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white', 'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite'].map((k, i) => [k, C('a' + i)])) },
+});
+const fit = new FitAddon.FitAddon();
+term.loadAddon(fit);
+term.open($('#p-console'));
+const resetTerm = () => { term.reset(); term.write('\x1b[?25l'); };
+resetTerm();
+new ResizeObserver(() => { try { fit.fit(); } catch { /* pane hidden */ } }).observe($('#p-console'));
+let buf = '', raf = 0;
+const out = (s) => { buf += s; raf ||= requestAnimationFrame(() => { term.write(buf); buf = ''; raf = 0; }); };
+$('#clear').onclick = () => { resetTerm(); $('#con-empty').hidden = false; };
+$('#copy').onclick = guard(async () => {
+  let text = term.getSelection();
+  if (!text) { const b = term.buffer.active, lines = []; for (let i = 0; i < b.length; i++) lines.push(b.getLine(i).translateToString(true)); text = lines.join('\n').trimEnd(); }
+  if (!text) return toast('Console is empty', 'info');
+  await navigator.clipboard.writeText(text); toast('Console copied', 'ok');
+});
+const btabs = [...$('#btabs').querySelectorAll('[data-p]')];
+function showPane(b) {
+  for (const t of btabs) { const on = t === b; t.classList.toggle('on', on); t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; $('#p-' + t.dataset.p).hidden = !on; }
+  $('#con-acts').hidden = b.dataset.p !== 'console';
+}
+btabs.forEach((b) => { b.onclick = () => showPane(b); });
+$('#btabs').onkeydown = (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key], i = btabs.indexOf(document.activeElement); if (d && i >= 0) { const b = btabs[(i + d + btabs.length) % btabs.length]; b.focus(); showPane(b); } };
+
+// ---- Monaco: theme built from the same tokens ----
+await new Promise((res) => { require.config({ paths: { vs: '/vendor/monaco-editor/min/vs' } }); require(['vs/editor/editor.main'], res); });
+const rule = (token, k, fontStyle) => ({ token, foreground: C(k).slice(1), ...(fontStyle && { fontStyle }) });
+monaco.editor.defineTheme('qubit', {
+  base: C('monaco-base'), inherit: true,
+  rules: [rule('keyword', 'syn-kw'), rule('string', 'syn-str'), rule('string.escape', 'syn-str'), rule('number', 'syn-num'), rule('comment', 'syn-com', 'italic'), rule('tag', 'syn-dec'), rule('identifier', 'text'),
+    rule('delimiter', 'dim'), rule('string.key.json', 'syn-key'), rule('string.value.json', 'syn-str'), rule('keyword.json', 'syn-kw'), rule('type', 'syn-key')],
+  colors: {
+    'editor.background': C('bg'), 'editor.foreground': C('text'), 'editorGutter.background': C('bg'), 'editor.lineHighlightBackground': C('hover') + '80', 'editor.lineHighlightBorder': '#0000',
+    'editor.selectionBackground': C('accent') + '40', 'editor.inactiveSelectionBackground': C('accent') + '22', 'editor.selectionHighlightBackground': C('accent') + '1f', 'editor.wordHighlightBackground': C('accent') + '1f',
+    'editorCursor.foreground': C('accent'), 'editorLineNumber.foreground': C('syn-com'), 'editorLineNumber.activeForeground': C('text'), 'editorIndentGuide.background1': C('line'), 'editorIndentGuide.activeBackground1': C('line2'),
+    'editorBracketHighlight.foreground1': C('accent'), 'editorBracketHighlight.foreground2': C('syn-num'), 'editorBracketHighlight.foreground3': C('syn-kw'), 'editorBracketHighlight.unexpectedBracket.foreground': C('loss'),
+    'editorBracketMatch.background': C('accent') + '26', 'editorBracketMatch.border': C('accent') + '80', 'editorWhitespace.foreground': C('line2'),
+    'editorWidget.background': C('raised'), 'editorWidget.border': C('line2'), 'editorSuggestWidget.selectedBackground': C('hover'), 'editorHoverWidget.background': C('raised'), 'editorHoverWidget.border': C('line2'),
+    'input.background': C('ink'), 'focusBorder': C('accent'), 'list.hoverBackground': C('hover'), 'list.activeSelectionBackground': C('hover'), 'scrollbarSlider.background': C('line2') + '80', 'scrollbarSlider.hoverBackground': C('line2'),
+    'minimap.background': C('bg'), 'editorOverviewRuler.border': '#0000', 'editorError.foreground': C('loss'), 'editorWarning.foreground': C('accent'),
+  },
+});
+const editor = monaco.editor.create($('#editor'), {
+  model: null, theme: 'qubit', automaticLayout: true, fontFamily: MONO, fontSize: 13.5, lineHeight: 21, fontLigatures: false, minimap: { enabled: false }, scrollBeyondLastLine: false,
+  tabSize: 4, insertSpaces: true, renderWhitespace: 'selection', cursorWidth: 2, cursorBlinking: 'smooth', cursorSmoothCaretAnimation: 'off', renderLineHighlight: 'line', padding: { top: 10, bottom: 10 },
+  guides: { bracketPairs: 'active', indentation: true }, bracketPairColorization: { enabled: true }, overviewRulerBorder: false, smoothScrolling: true, scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10 },
+});
+editor.onDidChangeCursorPosition((e) => { $('#st-pos').textContent = `Ln ${e.position.lineNumber}, Col ${e.position.column}`; });
+editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveActive());
+editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => runCurrent());
+addEventListener('keydown', (e) => {
+  if (e.defaultPrevented || !(e.ctrlKey || e.metaKey)) return;
+  if (e.key === 's') { e.preventDefault(); saveActive(); } else if (e.key === 'Enter') { e.preventDefault(); runCurrent(); }
+});
+
+// ---- tabs / files ----
+const tabs = new Map(); // path -> {path, model, savedVer, dirty, view}
+let active = null, sel = { path: '', dir: true }, nodes = [], flat = [];
+const expanded = new Set(['examples']);
+const dirname = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
+const join = (d, n) => (d ? d + '/' + n : n);
+const under = (p, base) => p === base || p.startsWith(base + '/');
+const ext = (p) => p.split('.').pop().toLowerCase();
+const langOf = (p) => ({ py: 'python', json: 'json', md: 'markdown', yaml: 'yaml', yml: 'yaml', js: 'javascript', html: 'html', css: 'css', sh: 'shell' })[ext(p)] || 'plaintext';
+const LANG_NAME = { python: 'Python', json: 'JSON', markdown: 'Markdown', yaml: 'YAML', javascript: 'JavaScript', html: 'HTML', css: 'CSS', shell: 'Shell', plaintext: 'Plain text' };
+const kind = (n) => (n.dir ? 'dir' : ({ yml: 'yaml', txt: 'txt' }[ext(n.name)] || ext(n.name)));
+const fileIcon = (n) => ic(n.dir ? 'folder' : { py: 'code', js: 'code', html: 'code', css: 'code', sh: 'code', md: 'text', txt: 'text', json: 'text', yaml: 'text', yml: 'text' }[ext(n.name)] || 'file', 'ft-' + kind(n));
+
+function drawTabs() {
+  $('#tabs').replaceChildren(...[...tabs.values()].map((t) => {
+    const name = t.path.split('/').pop();
+    return h('div', { className: 'tab' + (t.path === active ? ' on' : '') + (t.dirty ? ' dirty' : ''), title: t.path + (t.dirty ? ' (unsaved)' : ''), role: 'tab', tabIndex: t.path === active ? 0 : -1, ariaSelected: t.path === active,
+      onclick: () => activate(t.path), onauxclick: (e) => { if (e.button === 1) closeTab(t.path); },
+      onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate(t.path); } else if (e.key === 'Delete') closeTab(t.path); } },
+    fileIcon({ name }), h('span', { className: 'nm', textContent: name }),
+    h('button', { className: 'x', title: 'Close', ariaLabel: 'Close ' + name, tabIndex: -1, onclick: (e) => { e.stopPropagation(); closeTab(t.path); } }, h('i', { className: 'dot' }), ic('x')));
+  }));
+}
+function activate(path) {
+  if (active && tabs.has(active)) tabs.get(active).view = editor.saveViewState();
+  active = path;
+  const t = tabs.get(path);
+  editor.setModel(t ? t.model : null);
+  if (t?.view) editor.restoreViewState(t.view);
+  $('#empty').hidden = !!t; $('#crumb').textContent = t ? path.replaceAll('/', '  ›  ') : '';
+  $('#st-lang').textContent = t ? LANG_NAME[t.model.getLanguageId()] : ''; if (!t) $('#st-pos').textContent = '';
+  if (t) { sel = { path, dir: false }; for (let d = dirname(path); d; d = dirname(d)) expanded.add(d); editor.focus(); }
+  drawTabs(); renderTree();
+  $('#tabs .on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+$('#tabs').onwheel = (e) => { if (e.deltaY && !e.deltaX) { e.currentTarget.scrollLeft += e.deltaY; e.preventDefault(); } };
+const openFile = guard(async (path) => {
+  if (!tabs.has(path)) {
+    const { content } = await api('/api/file?path=' + encodeURIComponent(path));
+    const model = monaco.editor.createModel(content, langOf(path));
+    model.setEOL(monaco.editor.EndOfLineSequence.LF); // workspace files are LF
+    const tab = { path, model, savedVer: model.getAlternativeVersionId(), dirty: false, view: null };
+    model.onDidChangeContent(() => { const d = model.getAlternativeVersionId() !== tab.savedVer; if (d !== tab.dirty) { tab.dirty = d; drawTabs(); } });
+    tabs.set(path, tab);
+  }
+  activate(path);
+});
+async function closeTab(path, force) {
+  const t = tabs.get(path); if (!t) return;
+  if (t.dirty && !force && !(await ask({ title: 'Discard unsaved changes?', msg: `${path} has changes that were not saved.`, ok: 'Discard', danger: true }))) return;
+  const keys = [...tabs.keys()], i = keys.indexOf(path);
+  tabs.delete(path);
+  if (active === path) activate(keys[i + 1] || keys[i - 1] || null); else drawTabs();
+  t.model.dispose();
+}
+async function save(t) { // throws on failure
+  if (!t || !t.dirty) return;
+  const ver = t.model.getAlternativeVersionId();
+  await api('/api/file', 'PUT', { path: t.path, content: t.model.getValue() });
+  t.savedVer = ver; t.dirty = t.model.getAlternativeVersionId() !== ver; drawTabs();
+}
+const saveActive = guard(async () => { const t = tabs.get(active); await save(t); if (t) toast('Saved ' + t.path.split('/').pop(), 'ok'); });
+const saveAll = async () => { for (const t of tabs.values()) await save(t); };
+addEventListener('beforeunload', (e) => { if ([...tabs.values()].some((t) => t.dirty)) e.preventDefault(); });
+
+// ---- explorer: tree with keyboard nav (single tab stop, aria-activedescendant) and context menu ----
+function draw(list, el, d) {
+  for (const n of list) {
+    const open = n.dir && expanded.has(n.path), id = 'row-' + flat.length;
+    const row = h('div', { id, className: 'row' + (open ? ' open' : '') + (sel.path === n.path ? ' sel' : ''), title: n.path, role: 'treeitem', ariaSelected: sel.path === n.path, ariaLevel: d + 1 },
+      n.dir ? ic('chev', 'chev') : h('span', { className: 'chev' }), fileIcon(n), h('span', { className: 'nm', textContent: n.name }));
+    if (n.dir) row.setAttribute('aria-expanded', open);
+    row.style.setProperty('--d', d);
+    row.onclick = () => { sel = { path: n.path, dir: n.dir }; if (n.dir) toggle(n); else { renderTree(); openFile(n.path); } };
+    row.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); sel = { path: n.path, dir: n.dir }; renderTree(); nodeMenu(n, e.clientX, e.clientY); };
+    flat.push(n); el.append(row);
+    if (open) draw(n.children, el, d + 1);
+  }
+}
+function renderTree() {
+  const t = $('#tree'); flat = []; t.replaceChildren(); draw(nodes, t, 0);
+  const i = flat.findIndex((n) => n.path === sel.path);
+  if (i >= 0) { t.setAttribute('aria-activedescendant', 'row-' + i); $('#row-' + i).scrollIntoView({ block: 'nearest' }); } else t.removeAttribute('aria-activedescendant');
+}
+const toggle = (n) => { expanded.has(n.path) ? expanded.delete(n.path) : expanded.add(n.path); renderTree(); };
+const loadTree = guard(async () => { nodes = await api('/api/tree'); renderTree(); });
+const parentDir = () => (sel.dir ? sel.path : dirname(sel.path));
+const create = (dir) => guard(async () => {
+  const name = await ask({ title: dir ? 'New folder' : 'New file', msg: parentDir() ? 'In ' + parentDir() + '/' : 'In the workspace root', value: dir ? '' : '.py', ok: 'Create' });
+  if (!name) return;
+  const path = join(parentDir(), name);
+  await api('/api/create', 'POST', { path, dir });
+  if (parentDir()) expanded.add(parentDir());
+  if (dir) expanded.add(path);
+  await loadTree(); if (!dir) openFile(path);
+});
+const rename = guard(async (n) => {
+  const name = await ask({ title: 'Rename', msg: n.path, value: n.name, ok: 'Rename' }); if (!name || name === n.name) return;
+  const dst = join(dirname(n.path), name), was = active;
+  await saveAll();
+  await api('/api/rename', 'POST', { src: n.path, dst });
+  for (const p of [...tabs.keys()]) if (under(p, n.path)) closeTab(p, true);
+  await loadTree();
+  if (was && under(was, n.path)) openFile(dst + was.slice(n.path.length));
+});
+const remove = guard(async (n) => {
+  if (!(await ask({ title: 'Delete ' + (n.dir ? 'folder' : 'file') + '?', msg: n.path + (n.dir ? ' and everything in it will be deleted.' : ' will be deleted.'), ok: 'Delete', danger: true }))) return;
+  await api('/api/file?path=' + encodeURIComponent(n.path), 'DELETE');
+  for (const p of [...tabs.keys()]) if (under(p, n.path)) closeTab(p, true);
+  if (under(sel.path, n.path)) sel = { path: dirname(n.path), dir: true };
+  await loadTree();
+});
+const NEW = [['file-plus', 'New file', '', () => create(false)()], ['folder-plus', 'New folder', '', () => create(true)()]];
+const nodeMenu = (n, x, y) => menu(x, y, [...NEW, ['pencil', 'Rename', 'F2', () => rename(n)], ['trash', 'Delete', 'Del', () => remove(n), true]]);
+$('#tree').oncontextmenu = (e) => { e.preventDefault(); sel = { path: '', dir: true }; renderTree(); menu(e.clientX, e.clientY, NEW); };
+$('#tree').onkeydown = (e) => {
+  const i = flat.findIndex((n) => n.path === sel.path), n = flat[i], go = (j) => { const m = flat[Math.max(0, Math.min(flat.length - 1, j))]; if (m) { sel = { path: m.path, dir: m.dir }; renderTree(); } };
+  const k = e.key; let used = true;
+  if (k === 'ArrowDown') go(i + 1); else if (k === 'ArrowUp') go(i < 0 ? 0 : i - 1);
+  else if (k === 'Home') go(0); else if (k === 'End') go(flat.length - 1);
+  else if (k === 'ArrowRight' && n?.dir && !expanded.has(n.path)) toggle(n);
+  else if (k === 'ArrowLeft' && n) { if (n.dir && expanded.has(n.path)) toggle(n); else if (dirname(n.path)) go(flat.findIndex((m) => m.path === dirname(n.path))); }
+  else if ((k === 'Enter' || k === ' ') && n) { n.dir ? toggle(n) : openFile(n.path); }
+  else if (k === 'F2' && n) rename(n); else if (k === 'Delete' && n) remove(n);
+  else if (k === 'ContextMenu' || (k === 'F10' && e.shiftKey)) { const r = ($('#row-' + i) || $('#tree')).getBoundingClientRect(); n ? nodeMenu(n, r.left + 24, r.bottom) : menu(r.left + 24, r.top + 24, NEW); }
+  else used = false;
+  if (used) e.preventDefault();
+};
+$('#new-file').onclick = create(false); $('#new-dir').onclick = create(true); $('#w-new').onclick = create(false);
+
+// ---- run / stop over WebSocket ----
+const LABEL = { idle: 'Idle', running: 'Running', ok: 'Finished', fail: 'Failed', stopped: 'Stopped', offline: 'Disconnected' };
+let ws, running = false, started = false, t0 = 0, timer = 0;
+function ui(state, text) {
+  running = state === 'running';
+  $('#run').disabled = running || state === 'offline'; $('#stop').disabled = !running;
+  $('#app').dataset.s = state; $('#runtxt').textContent = $('#st-run').textContent = text || LABEL[state];
+  $('#runinfo').dataset.s = $('#st-run').dataset.s = state;
+}
+const conn = (s, text) => { $('#st-conn').dataset.s = s; $('#st-conn').lastChild.textContent = text; };
+function connect() {
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?token=${TOKEN}`);
+  ws.onopen = () => { conn('ok', 'Connected'); if (!running) ui('idle'); };
+  ws.onmessage = (e) => onMsg(JSON.parse(e.data));
+  ws.onclose = () => { clearInterval(timer); conn('offline', 'Disconnected'); ui('offline'); setTimeout(connect, 1000); };
+}
+function onMsg(m) {
+  if (m.type === 'started') {
+    started = true; t0 = performance.now(); resetTerm(); $('#con-empty').hidden = true; out(`\x1b[2m$ python ${m.path}\x1b[0m\r\n`);
+    timer = setInterval(() => ui('running', `Running ${((performance.now() - t0) / 1000).toFixed(1)}s`), 100); ui('running', 'Running 0.0s');
+  } else if (m.type === 'output') {
+    out(m.stream === 'stderr' ? `\x1b[91m${m.data}\x1b[0m` : m.data);
+  } else if (m.type === 'exit') {
+    clearInterval(timer);
+    const word = m.stopped ? 'Stopped' : m.code === 0 ? 'Finished' : `Failed (exit ${m.code})`;
+    out(`\r\n\x1b[2m[${m.stopped ? 'stopped' : 'exit ' + m.code} after ${m.seconds}s]\x1b[0m\r\n`);
+    ui(m.stopped ? 'stopped' : m.code === 0 ? 'ok' : 'fail', `${word} in ${m.seconds}s`);
+  } else if (m.type === 'error') {
+    toast(m.message); if (!started) ui('idle');
+  }
+}
+const runCurrent = guard(async () => {
+  if (running) return;
+  const t = tabs.get(active);
+  if (!t || !t.path.endsWith('.py')) { toast('Open a .py file to run it', 'info'); return; }
+  if (ws.readyState !== WebSocket.OPEN) { toast('Not connected to the Qubit server'); return; }
+  ui('running', 'Starting...'); started = false;
+  try { await saveAll(); } catch (e) { ui('idle'); throw e; }
+  ws.send(JSON.stringify({ type: 'run', path: t.path }));
+});
+$('#run').onclick = runCurrent;
+$('#stop').onclick = () => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ type: 'stop' }));
+
+// ---- boot ----
+$('#st-py').textContent = 'Python …';
+api('/api/health').then((j) => { $('#st-py').textContent = 'Python ' + j.python; }).catch(() => { $('#st-py').textContent = ''; });
+loadTree();
+connect();

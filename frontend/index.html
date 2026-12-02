@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="qubit-token" content="__TOKEN__">
+<meta name="color-scheme" content="dark">
+<title>Qubit</title>
+<link rel="stylesheet" href="/vendor/@xterm/xterm/css/xterm.css">
+<link rel="stylesheet" href="/static/app.css">
+<!-- xterm UMD must load BEFORE the Monaco AMD loader, otherwise it registers as an AMD module instead of a global -->
+<script src="/vendor/@xterm/xterm/lib/xterm.js"></script>
+<script src="/vendor/@xterm/addon-fit/lib/addon-fit.js"></script>
+<script src="/vendor/monaco-editor/min/vs/loader.js"></script>
+</head>
+<body>
+<!-- <i data-i="name"> placeholders become inline SVG icons (icon map in app.js); data-k / title "Mod+X" are localised to Ctrl/Cmd -->
+<div id="app" data-s="idle">
+  <header id="top">
+    <div class="brand"><i data-i="logo"></i>Qubit</div>
+    <span id="crumb"></span>
+    <span class="sp"></span>
+    <span id="runinfo" class="pill" data-s="idle" role="status"><i class="dot"></i><span id="runtxt">Idle</span></span>
+  </header>
+  <main id="main">
+    <aside id="explorer" aria-label="Explorer">
+      <div class="bar"><span>Explorer</span><span class="acts"><button id="new-file" class="ib" title="New file" aria-label="New file"><i data-i="file-plus"></i></button><button id="new-dir" class="ib" title="New folder" aria-label="New folder"><i data-i="folder-plus"></i></button></span></div>
+      <div id="tree" role="tree" tabindex="0" aria-label="Workspace files"></div>
+    </aside>
+    <div class="split v" role="separator" aria-orientation="vertical" aria-label="Resize explorer" tabindex="0" data-var="--explorer-w" data-axis="x" data-sign="1"></div>
+    <section id="center">
+      <div id="tabrow"><div id="tabs" role="tablist" aria-label="Open files"></div><span class="acts" id="runacts"><button id="run" class="ib go" title="Run current file (Mod+Enter)" aria-label="Run current file"><i data-i="play"></i></button><button id="stop" class="ib stop" title="Stop the running script" aria-label="Stop" disabled><i data-i="stop"></i></button></span></div>
+      <div id="editor-wrap">
+        <div id="editor"></div>
+        <div id="empty"><div class="welcome">
+          <i data-i="logo" class="big"></i><h1>Open a file</h1>
+          <p>Pick a script in the explorer, or start a new one.</p>
+          <button id="w-new" class="btn primary"><i data-i="file-plus"></i>New file</button>
+          <ul class="keys"><li>Run current file<kbd data-k="Mod+Enter"></kbd></li><li>Save<kbd data-k="Mod+S"></kbd></li><li>Rename selected file<kbd data-k="F2"></kbd></li><li>Leave Results fullscreen<kbd data-k="Esc"></kbd></li></ul>
+        </div></div>
+      </div>
+      <div class="split h" role="separator" aria-orientation="horizontal" aria-label="Resize bottom panel" tabindex="0" data-var="--bottom-h" data-axis="y" data-sign="-1"></div>
+      <div id="bottom">
+        <div class="bar" id="btabs">
+          <span role="tablist" aria-label="Panels"><button data-p="console" class="btab on" role="tab" aria-selected="true"><i data-i="terminal"></i>Console</button><button data-p="problems" class="btab" role="tab" aria-selected="false" tabindex="-1"><i data-i="alert"></i>Problems</button><button data-p="terminal" class="btab" role="tab" aria-selected="false" tabindex="-1"><i data-i="prompt"></i>Terminal</button></span>
+          <span class="acts" id="con-acts"><button id="copy" class="ib" title="Copy console output" aria-label="Copy console output"><i data-i="copy"></i></button><button id="clear" class="ib" title="Clear console" aria-label="Clear console"><i data-i="ban"></i></button></span>
+        </div>
+        <div id="p-console" class="pane"><div id="con-empty" class="empty"><i data-i="terminal"></i><b>Output appears here</b><small>Run a .py file with <kbd data-k="Mod+Enter"></kbd></small></div></div>
+        <div id="p-problems" class="pane" hidden><div class="empty"><i data-i="check"></i><b>No problems detected</b><small>Ruff diagnostics arrive in Phase 7</small></div></div>
+        <div id="p-terminal" class="pane" hidden><div class="empty"><i data-i="prompt"></i><b>Terminal</b><small>An interactive terminal arrives in Phase 7</small></div></div>
+      </div>
+    </section>
+    <div class="split v" role="separator" aria-orientation="vertical" aria-label="Resize results" tabindex="0" data-var="--results-w" data-axis="x" data-sign="-1"></div>
+    <aside id="results" aria-label="Results">
+      <div class="bar"><span>Results</span><span class="acts"><button id="popout" class="ib" disabled title="Pop-out window: coming in a later phase" aria-label="Pop out (coming later)"><i data-i="popout"></i></button><button id="full" class="ib" title="Fullscreen (Esc to exit)" aria-label="Toggle fullscreen" aria-pressed="false"><i data-i="expand"></i></button></span></div>
+      <div id="results-body"><div class="empty">
+        <svg class="art" viewBox="0 0 140 84" aria-hidden="true"><path class="grid" d="M0 14h140M0 42h140M0 70h140"/><path class="wick" d="M26 22v44M54 14v40M82 30v46M110 8v38"/><rect class="up" x="21" y="34" width="10" height="22" rx="1"/><rect class="dn" x="49" y="22" width="10" height="24" rx="1"/><rect class="up" x="77" y="42" width="10" height="26" rx="1"/><rect class="dn" x="105" y="16" width="10" height="22" rx="1"/><path class="line" d="M4 64 30 50l24-8 28 14 26-20 26-14 4-2"/></svg>
+        <b>Results appear here</b><small>Tables and charts from your scripts will show up in this panel</small>
+      </div></div>
+    </aside>
+  </main>
+  <footer id="status"><span id="st-conn" data-s="idle"><i class="dot"></i>Connecting</span><span id="st-py"></span><span class="sp"></span><span id="st-lang"></span><span id="st-pos"></span><span id="st-run" data-s="idle">Idle</span></footer>
+</div>
+<dialog id="dlg" aria-labelledby="dlg-t"><form method="dialog"><h2 id="dlg-t"></h2><p id="dlg-m"></p><input id="dlg-i" aria-labelledby="dlg-t" spellcheck="false" autocomplete="off"><div class="btns"><button type="button" id="dlg-x" class="btn">Cancel</button><button id="dlg-ok" class="btn" value="ok">OK</button></div></form></dialog>
+<div id="ctx" role="menu" hidden></div>
+<div id="toasts" aria-live="polite"></div>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>

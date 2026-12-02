@@ -1,0 +1,14 @@
+{
+  "@xterm/addon-fit@0.10.0": {
+    "integrity": "sha512-UFYkDm4HUahf2lnEyHvio51TNGiLK66mqP2JoATy7hRZeXaGMRDr00JiSF7m63vR5WKATF605yEggJKsw0JpMQ==",
+    "tarball": "https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-0.10.0.tgz"
+  },
+  "@xterm/xterm@5.5.0": {
+    "integrity": "sha512-hqJHYaQb5OptNunnyAnkHyM8aCjZ1MEIDTQu1iIbbTD/xops91NB5yq1ZK/dC2JDbVWtF23zUtl9JE2NqwT87A==",
+    "tarball": "https://registry.npmjs.org/@xterm/xterm/-/xterm-5.5.0.tgz"
+  },
+  "monaco-editor@0.52.2": {
+    "integrity": "sha512-GEQWEZmfkOGLdd3XK8ryrfWz3AIP8YymVXiPHEdewrUq7mh0qrKrfHLNCXcbB6sTnMLnOZ3ztSiKcciFUkIJwQ==",
+    "tarball": "https://registry.npmjs.org/monaco-editor/-/monaco-editor-0.52.2.tgz"
+  }
+}
