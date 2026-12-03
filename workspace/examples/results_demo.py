@@ -46,7 +46,7 @@ qb.plot({"data": [{"type": "scattergl", "mode": "markers", "x": x, "y": 0.4 * x 
 n = 100_000
 qb.table(pl.DataFrame({"id": np.arange(n), "symbol": rng.choice(["BTC", "ETH", "SOL", "BNB"], n), "side": rng.choice(["long", "short"], n),
                        "pnl": np.round(rng.normal(5, 120, n), 2), "ret": rng.normal(0.001, 0.02, n),
-                       "entry": np.datetime64("2023-01-01T00:00") + rng.integers(0, 525_600, n).astype("timedelta64[m]")}),
+                       "entry": np.datetime64("2023-01-01T00:00", "ms") + (rng.integers(0, 525_600, n) * 60_000).astype("timedelta64[ms]")}),
          title="100k synthetic trades", tab="Trades", height=520)
 
 qb.html("""<body style="margin:0;font:14px sans-serif;background:#111;color:#eee;display:grid;place-items:center;height:100vh">
