@@ -22,5 +22,9 @@
   "monaco-editor@0.52.2": {
     "integrity": "sha512-GEQWEZmfkOGLdd3XK8ryrfWz3AIP8YymVXiPHEdewrUq7mh0qrKrfHLNCXcbB6sTnMLnOZ3ztSiKcciFUkIJwQ==",
     "tarball": "https://registry.npmjs.org/monaco-editor/-/monaco-editor-0.52.2.tgz"
+  },
+  "plotly.js-dist-min@2.35.2": {
+    "integrity": "sha512-oWDTf2kYOmTtEw3epeeSBdfH/H3OSktF0suST9oI6fIgKfbyd4MT7TPh8+CVzdHYllYon24Q0HI1hZjOnLqk6g==",
+    "tarball": "https://registry.npmjs.org/plotly.js-dist-min/-/plotly.js-dist-min-2.35.2.tgz"
   }
 }

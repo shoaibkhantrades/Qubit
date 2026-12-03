@@ -1,0 +1,170 @@
+import json, os, shutil, sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import qb
+from qubit.results import ResultError, RunStore, Tail
+
+ROOT = Path(__file__).resolve().parent.parent
+lines = lambda d: [json.loads(x) for x in (Path(d) / "items.jsonl").read_text("utf-8").splitlines()]
+
+
+@pytest.fixture()
+def rd(tmp_path, monkeypatch):
+    monkeypatch.setenv("QB_RUN_DIR", str(tmp_path))
+    monkeypatch.setattr(sys.modules["qb.show"], "_n", iter(range(1, 10**6)))  # qb.show the attribute is the function
+    return tmp_path
+
+
+def test_text_metrics_inline_and_ids(rd):
+    qb.show("hello", title="T", tab="A", id="x")
+    qb.show({"a": 1, "b": {"value": 2.5, "delta": 0.1}})
+    qb.show("again", id="x")
+    a, m, b = lines(rd)
+    assert (a["n"], a["kind"], a["text"], a["tab"], a["id"]) == (1, "text", "hello", "A", "x")
+    assert m["kind"] == "metrics" and m["metrics"][1] == {"label": "b", "value": 2.5, "delta": 0.1}
+    assert b["id"] == "x" and b["n"] == 3  # same id, new n: the viewer replaces the card
+
+
+def test_plot_typed_array_and_atomic_files(rd):
+    y = np.linspace(0, 1, 5000)
+    qb.plot({"data": [{"y": y, "x": np.arange(5000), "z": np.full((30, 30), np.nan)}]}, title="P")
+    (it,) = lines(rd)
+    spec = json.loads((rd / "data" / it["file"]).read_text("utf-8"))["data"][0]
+    assert spec["y"]["dtype"] == "f8" and len(spec["y"]["bdata"]) > 1000
+    assert np.frombuffer(__import__("base64").b64decode(spec["y"]["bdata"]), "f8")[-1] == 1.0
+    assert spec["x"]["dtype"] == "i4" and spec["z"]["shape"] == "30, 30"
+    assert not list((rd / "data").glob("*.tmp"))
+
+
+def test_html_image_clear_and_bad_kind(rd):
+    qb.html("<b>x</b>"), qb.image(b"\x89PNG\r\n\x1a\n.."), qb.clear()
+    h, i, c = lines(rd)
+    assert (rd / "data" / h["file"]).read_text("utf-8") == "<b>x</b>" and i["file"].endswith(".png") and c["kind"] == "clear"
+    with pytest.raises(ValueError):
+        qb.show("x", kind="nope")
+
+
+def test_stdout_fallback(monkeypatch, capsys):
+    monkeypatch.delenv("QB_RUN_DIR", raising=False)
+    qb.show("plain", title="T"), qb.show({"k": 1}), qb.plot({"data": []}, title="p")
+    out = capsys.readouterr().out
+    assert "== T ==" in out and "plain" in out and "k: 1" in out and "[plot: p" in out
+
+
+def test_tail_waits_for_complete_lines(tmp_path):
+    t, f = Tail(tmp_path), tmp_path / "items.jsonl"
+    assert t.read_new() == []  # file does not exist yet
+    f.write_bytes(b'{"n":1}\n{"n":2')
+    assert [i["n"] for i in t.read_new()] == [1]
+    with open(f, "ab") as w:  # appended while the reader is idle: no sharing errors
+        w.write(b'}\nnot json\n{"n":3}\n')
+    assert [i["n"] for i in t.read_new()] == [2, 3] and t.read_new() == []
+
+
+def test_run_store_ids_prune_and_traversal(tmp_path):
+    s = RunStore(tmp_path / "runs", keep=3)
+    ids = [s.new("a.py")[0] for _ in range(5)]
+    assert ids == ["1", "2", "3", "4", "5"]
+    s.finish("5", 1.5, 0, False)
+    assert s.ids() == [5, 4, 3] and s.meta("5")["code"] == 0 and s.runs()[0]["id"] == "5"
+    for bad in ("../x", "1/../2", "abc", "", "-1", "1.5", "\u0663", "5\n"):
+        with pytest.raises(ResultError):
+            s.dir(bad)
+    for bad in ("x", 1.5, True, None):
+        with pytest.raises(ResultError):
+            s.item("5", bad)
+
+
+def test_table_rows_sort_filter_csv(tmp_path):
+    pl = pytest.importorskip("polars")
+    from qubit import results as r
+    p = tmp_path / "t.parquet"
+    pl.DataFrame({"a": list(range(100)), "s": ["x", "y"] * 50, "v": [None if i % 10 == 0 else i / 2 for i in range(100)]}).write_parquet(p)
+    out = r.rows(p, 0, 10)
+    assert out["total"] == 100 and len(out["rows"]) == 10 and r.rows(p, 95, 50)["rows"][-1][0] == 99
+    assert r.rows(p, 0, 5, sort=[{"col": "a", "desc": True}])["rows"][0][0] == 99
+    assert r.rows(p, 0, 5, sort=[{"col": "s"}, {"col": "a", "desc": True}])["rows"][0][:2] == [98, "x"]
+    assert r.rows(p, filters=[{"col": "a", "op": "between", "value": [10, 19]}])["total"] == 10
+    assert r.rows(p, filters=[{"col": "v", "op": "isnull"}])["total"] == 10
+    assert r.rows(p, filters=[{"col": "s", "op": "=", "value": "x"}, {"col": "a", "op": ">=", "value": 90}])["total"] == 5
+    assert r.rows(p, search="Y")["total"] == 50 and r.rows(p, limit=10**6)["rows"].__len__() == 100
+    for bad in ([{"col": "zz", "op": "="}], [{"col": "a", "op": "eval", "value": 1}], [{"col": "a", "op": ">", "value": "abc"}], ["a>1"]):
+        with pytest.raises(ResultError):
+            r.rows(p, filters=bad)
+    csv = "".join(r.csv_chunks(p, sort=[{"col": "a", "desc": True}], filters=[{"col": "a", "op": "<", "value": 3}], step=2))
+    assert csv.splitlines() == ["a,s,v", "2,x,1.0", "1,y,0.5", "0,x,"]
+    assert r.stats(p, "a")["max"] == 99 and r.stats(p, "v")["nulls"] == 10
+
+
+def client_for(tmp_path):
+    pytest.importorskip("fastapi"), pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+    from qubit.server import create_app
+    ws, fe = tmp_path / "ws", tmp_path / "fe"
+    (ws / "examples").mkdir(parents=True), fe.mkdir()
+    (fe / "index.html").write_text("x", encoding="utf-8")
+    c = TestClient(create_app(ws, "tok", 8765, vendor=tmp_path / "v", frontend=fe, runs=tmp_path / "runs"), base_url="http://127.0.0.1:8765")
+    return c, ws, {"X-Qubit-Token": "tok"}
+
+
+def test_result_endpoints_reject_bad_ids(tmp_path):
+    c, ws, H = client_for(tmp_path)
+    for url in ("/api/run/..%2f..%2fetc/items", "/api/run/abc/items", "/api/run/99/items", "/api/run/1/item/x/data", "/api/run/1/item/1/rows"):
+        assert c.get(url, headers=H).status_code in (400, 404, 422), url
+    assert c.get("/api/run/1/items").status_code == 401 and c.get("/api/runs", headers=H).json() == []
+
+
+def test_table_api_invalid_filter_and_csv(tmp_path):
+    pl = pytest.importorskip("polars")
+    c, ws, H = client_for(tmp_path)
+    rid, d = c.app.state.runner.runs.new("t.py")
+    pl.DataFrame({"a": [3, 1, 2]}).write_parquet(d / "data" / "1.parquet")
+    (d / "items.jsonl").write_text(json.dumps({"n": 1, "kind": "table", "file": "1.parquet", "rows": 3, "columns": []}) + "\n")
+    u = f"/api/run/{rid}/item/1"
+    assert c.get(u + "/rows", headers=H, params={"sort": json.dumps([{"col": "a"}])}).json()["rows"] == [[1], [2], [3]]
+    assert c.get(u + "/rows", headers=H, params={"filter": json.dumps([{"col": "a", "op": "drop table", "value": 1}])}).status_code == 400
+    assert c.get(u + "/rows", headers=H, params={"filter": "{not json"}).status_code == 400
+    assert c.get(u + "/csv", headers=H, params={"filter": json.dumps([{"col": "a", "op": ">", "value": 1}])}).text.split() == ["a", "3", "2"]
+    assert c.get(u + "/csv", headers=H, params={"filter": json.dumps([{"col": "q", "op": "="}])}).status_code == 400
+
+
+def test_integration_demo_over_websocket(tmp_path):
+    pytest.importorskip("polars")
+    c, ws, H = client_for(tmp_path)
+    shutil.copy(ROOT / "workspace" / "examples" / "results_demo.py", ws / "examples" / "results_demo.py")
+    msgs = []
+    with c.websocket_connect("/ws?token=tok") as s:
+        s.send_json({"type": "run", "path": "examples/results_demo.py"})
+        while not msgs or msgs[-1]["type"] != "exit":
+            msgs.append(s.receive_json())
+    res = [m["item"] for m in msgs if m["type"] == "result"]
+    assert msgs[0]["type"] == "started" and msgs[-1]["code"] == 0, [m for m in msgs if m["type"] in ("output", "error")]
+    assert {"text", "metrics", "plot", "table", "html"} <= {i["kind"] for i in res} and sum(i.get("id") == "progress" for i in res) == 10
+    assert any(m["type"] == "clear" for m in msgs[:3])
+    rid = msgs[0]["run"]
+    assert len(c.get(f"/api/run/{rid}/items", headers=H).json()["items"]) == len(res)
+    tbl = next(i for i in res if i["kind"] == "table")
+    assert c.get(f"/api/run/{rid}/item/{tbl['n']}/rows", headers=H, params={"limit": 5}).json()["total"] == 100_000
+
+
+def test_runner_streams_items_in_order_and_keeps_run_dir(tmp_path):
+    import asyncio
+    from qubit.runner import Runner
+    script = tmp_path / "s.py"
+    script.write_text("import qb\nqb.text('one', id='a')\nqb.metrics({'x': 1})\nqb.text('two', id='a')\nqb.clear()\nqb.text('last')\n", encoding="utf-8")
+    msgs = []
+
+    async def send(m):
+        msgs.append(m)
+
+    runs = RunStore(tmp_path / "runs")
+    asyncio.run(asyncio.wait_for(Runner(tmp_path, runs=runs).run(script, send), 60))
+    kinds = [m["type"] for m in msgs]
+    assert kinds[:2] == ["started", "clear"] and kinds[-1] == "exit" and msgs[0]["run"] == "1" == msgs[-1]["run"]
+    got = [m["item"]["text"] if m["type"] == "result" and "text" in m["item"] else m["type"] for m in msgs[2:-1] if m["type"] in ("result", "clear")]
+    assert got == ["one", "result", "two", "clear", "last"]  # nothing lost before `exit`, order kept
+    meta = runs.meta("1")
+    assert meta["code"] == 0 and meta["seconds"] is not None and (runs.dir("1") / "items.jsonl").is_file()  # run folder survives the run

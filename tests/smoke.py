@@ -38,6 +38,17 @@ try:
             if m["type"] == "exit":
                 assert m["stopped"], m
                 break
+    with connect(f"ws://{base[len('http://'):]}/ws?token={token}") as ws:  # results protocol: a tiny script emits text + metrics
+        ws.send(json.dumps({"type": "run", "path": "examples/results_demo.py"}))
+        kinds = set()
+        while True:
+            m = json.loads(ws.recv(timeout=60))
+            if m["type"] == "result":
+                kinds.add(m["item"]["kind"])
+            if m["type"] == "exit":
+                assert m["code"] == 0, m
+                break
+        assert {"table", "plot", "metrics"} <= kinds, kinds
     print("smoke OK")
 finally:
     p.terminate()

@@ -38,5 +38,11 @@
       "files/jetbrains-mono-latin-400-normal.woff2",
       "files/jetbrains-mono-latin-500-normal.woff2"
     ]
+  },
+  "plotly.js-dist-min": {
+    "version": "2.35.2",
+    "extract": [
+      "plotly.min.js"
+    ]
   }
 }

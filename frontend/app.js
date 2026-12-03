@@ -1,5 +1,6 @@
 // Qubit frontend: vanilla ES module, no build step. Talks to /api/* and /ws with a per-session token.
 // Sections: helpers/icons | dialog, toast, menu | layout | console | Monaco | tabs/files | explorer | run/stop | boot
+import { mount } from '/static/results.js';
 const $ = (s) => document.querySelector(s);
 const h = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 if (!window.Terminal || !window.FitAddon || !window.require) {
@@ -27,6 +28,7 @@ const ICONS = {
   'layout-left': '<rect x="2" y="3" width="12" height="10" rx="1.4"/><path d="M6 3v10"/><path class="fillp" d="M3.4 3H6v10H3.4C2.6 13 2 12.4 2 11.6V4.4C2 3.6 2.6 3 3.4 3z" fill="currentColor" fill-opacity=".4" stroke="none"/>',
   'layout-bottom': '<rect x="2" y="3" width="12" height="10" rx="1.4"/><path d="M2 9.5h12"/><path class="fillp" d="M2 9.5h12v2.1c0 .8-.6 1.4-1.4 1.4H3.4C2.6 13 2 12.4 2 11.6z" fill="currentColor" fill-opacity=".4" stroke="none"/>',
   'layout-right': '<rect x="2" y="3" width="12" height="10" rx="1.4"/><path d="M10 3v10"/><path class="fillp" d="M10 3h2.6c.8 0 1.4.6 1.4 1.4v7.2c0 .8-.6 1.4-1.4 1.4H10z" fill="currentColor" fill-opacity=".4" stroke="none"/>',
+  cols: '<rect x="2" y="3" width="12" height="10" rx="1.4"/><path d="M8 3v10"/>', filter: '<path d="M2.5 3.5h11L9.5 8.5v4l-3 1v-5z"/>', download: '<path d="M8 2.5v8M4.8 7.6 8 10.8l3.2-3.2M3 13.5h10"/>', dots: '<path d="M3.5 8h.01M8 8h.01M12.5 8h.01" stroke-width="2.4" stroke-linecap="round"/>',
   chart: '<path d="M2.5 13.5h11M4.5 11V8M8 11V4.5M11.5 11V6.5"/>',
 };
 const ic = (n, cls = '') => h('span', { className: 'ic ' + cls, innerHTML: `<svg viewBox="0 0 16 16" aria-hidden="true">${ICONS[n]}</svg>` });
@@ -211,11 +213,12 @@ addEventListener('keydown', (e) => { // global shortcuts: capture phase, so Mona
 }, true);
 
 // ---- theme: dark (primary) / light; tokens switch via <html data-theme>, then Monaco + xterm are rebuilt from them ----
+let results; // results viewer, mounted in the run section (applyTheme runs once before that)
 function applyTheme(mode) {
   root.dataset.theme = mode;
   try { localStorage.setItem('qubit.theme', mode); } catch { /* storage blocked */ }
   const b = $('#theme'); b.replaceChildren(ic(mode === 'dark' ? 'sun' : 'moon')); b.title = b.ariaLabel = `Switch to ${mode === 'dark' ? 'light' : 'dark'} mode`;
-  term.options.theme = termTheme(); defineTheme('qubit-' + mode); monaco.editor.setTheme('qubit-' + mode);
+  term.options.theme = termTheme(); defineTheme('qubit-' + mode); monaco.editor.setTheme('qubit-' + mode); results?.theme();
 }
 $('#theme').onclick = () => applyTheme(root.dataset.theme === 'dark' ? 'light' : 'dark');
 applyTheme(root.dataset.theme);
@@ -494,6 +497,9 @@ for (const t of ['dragover', 'drop']) addEventListener(t, (e) => { // a file dra
 });
 $('#new-file').onclick = create(false); $('#new-dir').onclick = create(true); $('#refresh').onclick = () => loadTree(); $('#collapse').onclick = collapseAll;
 
+// ---- results viewer (frontend/results.js) ----
+results = mount($('#results-body'), { token: TOKEN, C, ic, menu, toast, runsel: $('#runsel'), colsBtn: $('#cols') });
+results.refreshRuns();
 // ---- run / stop over WebSocket ----
 const LABEL = { idle: 'Idle', running: 'Running', ok: 'Finished', fail: 'Failed', stopped: 'Stopped', offline: 'Disconnected' };
 let ws, running = false, started = false, t0 = 0, timer = 0;
@@ -513,15 +519,19 @@ function connect() {
 function onMsg(m) {
   if (m.type === 'started') {
     if (off.has('bottom')) { showPane(btabs[0]); togglePanel('bottom', false); } // a run always reveals its console
-    started = true; t0 = performance.now(); resetTerm(); $('#con-empty').hidden = true; out(`\x1b[2m$ python ${m.path}\x1b[0m\r\n`);
+    started = true; results.runStarted(m.run); t0 = performance.now(); resetTerm(); $('#con-empty').hidden = true; out(`\x1b[2m$ python ${m.path}\x1b[0m\r\n`);
     timer = setInterval(() => ui('running', `Running ${((performance.now() - t0) / 1000).toFixed(1)}s`), 100); ui('running', 'Running 0.0s');
+  } else if (m.type === 'result') {
+    results.add(m.item);
+  } else if (m.type === 'clear') {
+    results.clear();
   } else if (m.type === 'output') {
     out(m.stream === 'stderr' ? `\x1b[91m${m.data}\x1b[0m` : m.data);
   } else if (m.type === 'exit') {
     clearInterval(timer);
     const word = m.stopped ? 'Stopped' : m.code === 0 ? 'Finished' : `Failed (exit ${m.code})`;
     out(`\r\n\x1b[2m[${m.stopped ? 'stopped' : 'exit ' + m.code} after ${m.seconds}s]\x1b[0m\r\n`);
-    ui(m.stopped ? 'stopped' : m.code === 0 ? 'ok' : 'fail', `${word} in ${m.seconds}s`);
+    ui(m.stopped ? 'stopped' : m.code === 0 ? 'ok' : 'fail', `${word} in ${m.seconds}s`); results.runEnded();
   } else if (m.type === 'error') {
     toast(m.message); if (!started) ui('idle');
   }

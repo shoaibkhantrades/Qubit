@@ -3,13 +3,19 @@ import asyncio, atexit, codecs, os, shutil, signal, subprocess, sys, tempfile, t
 from pathlib import Path
 
 from . import ROOT
+from .results import RunStore, follow
 
 WIN = os.name == "nt"
 
 
 class Runner:
-    def __init__(self, workspace: Path, python: str = sys.executable):
+    def __init__(self, workspace: Path, python: str = sys.executable, runs: RunStore | None = None):
         self.workspace, self.python, self.proc, self.stopped = workspace, python, None, False
+        if runs is None:  # standalone/tests: throw-away store, removed at exit
+            tmp = tempfile.mkdtemp(prefix="qubit-runs-")
+            atexit.register(shutil.rmtree, tmp, True)
+            runs = RunStore(Path(tmp))
+        self.runs = runs
         atexit.register(self.stop)
 
     @property
@@ -20,9 +26,10 @@ class Runner:
         """Run script; `send` is an async callable taking a message dict. Returns after the exit message."""
         if self.busy:
             raise RuntimeError("a run is already in progress")
-        run_dir = tempfile.mkdtemp(prefix="qubit-run-")  # QB_RUN_DIR; Phase 2 reads results from here before cleanup
+        rel = script.relative_to(self.workspace).as_posix()
+        run_id, run_dir = self.runs.new(rel)  # persistent .qubit/runs/<id>/ = QB_RUN_DIR (meta.json, items.jsonl, data/)
         env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1",
-               "FORCE_COLOR": "1", "QB_RUN_DIR": run_dir,
+               "FORCE_COLOR": "1", "QB_RUN_DIR": str(run_dir),
                "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")]))}
         kw = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if WIN
               else {"start_new_session": True})  # own process group => killable as a tree
@@ -48,15 +55,20 @@ class Runner:
                     return
 
         try:
-            await send({"type": "started", "path": script.relative_to(self.workspace).as_posix()})
+            await send({"type": "started", "path": rel, "run": run_id})
+            await send({"type": "clear"})
+            done = asyncio.Event()
+            tail = asyncio.create_task(follow(run_dir, send, done))
             await asyncio.gather(pump(proc.stdout, "stdout"), pump(proc.stderr, "stderr"))
             code = await loop.run_in_executor(None, proc.wait)
-            await send({"type": "exit", "code": code, "seconds": round(time.monotonic() - t0, 2),
-                        "stopped": self.stopped})
+            done.set()
+            await tail  # final drain: every item written before exit reaches the client before `exit`
+            secs = round(time.monotonic() - t0, 2)
+            self.runs.finish(run_id, secs, code, self.stopped)
+            await send({"type": "exit", "code": code, "seconds": secs, "stopped": self.stopped, "run": run_id})
         finally:
             self.stop()
             self.proc = None
-            shutil.rmtree(run_dir, ignore_errors=True)
 
     def stop(self) -> bool:
         p = self.proc

@@ -5,12 +5,16 @@ from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import FRONTEND, VENDOR, WORKSPACE, __version__
+import itertools, json
+
+from . import FRONTEND, RUNS, VENDOR, WORKSPACE, __version__, results
 from .paths import PathError, safe_path
+from .results import ResultError, RunStore
 from .runner import Runner, kill_children_on_exit
 
 MAX_BODY = 2_000_000
@@ -58,11 +62,12 @@ def reveal(p: Path) -> None:
     subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, frontend: Path = FRONTEND) -> FastAPI:
+def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, frontend: Path = FRONTEND, runs: Path = RUNS) -> FastAPI:
     workspace = workspace.resolve()
     workspace.mkdir(parents=True, exist_ok=True)
     vendor.mkdir(parents=True, exist_ok=True)
-    runner = Runner(workspace)
+    store = RunStore(runs)
+    runner = Runner(workspace, runs=store)
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     origins = {f"http://{h}" for h in hosts}
 
@@ -80,6 +85,7 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.runner = runner
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
 
     @app.middleware("http")
     async def guard(req: Request, call_next):
@@ -219,6 +225,48 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
         with fs_errors("delete"):
             shutil.rmtree(p) if p.is_dir() else p.unlink()
         return {"ok": True}
+
+    def R(fn, *a, **k):  # result errors -> readable 4xx, never a stack trace
+        try:
+            return fn(*a, **k)
+        except ResultError as e:
+            raise HTTPException(404 if "not found" in str(e) or "missing" in str(e) else 400, str(e))
+
+    def J(raw: str, what: str):
+        try:
+            v = json.loads(raw) if raw else None
+        except ValueError:
+            raise HTTPException(400, f"invalid {what}")
+        if v is not None and not isinstance(v, list) or len(raw) > 20_000:
+            raise HTTPException(400, f"invalid {what}")
+        return v
+
+    @app.get("/api/runs")
+    def list_runs():
+        return store.runs()
+
+    @app.get("/api/run/{rid}/items")
+    def run_items(rid: str):
+        return {"meta": R(store.meta, rid) or {"id": rid}, "items": R(store.items, rid)}
+
+    @app.get("/api/run/{rid}/item/{n}/data")
+    def item_data(rid: str, n: int):
+        p = R(store.file, rid, n)
+        return FileResponse(p, media_type=results.MIME[p.suffix[1:]], headers={"Content-Security-Policy": "sandbox"})
+
+    @app.get("/api/run/{rid}/item/{n}/rows")
+    def item_rows(rid: str, n: int, offset: int = 0, limit: int = 500, sort: str = "", filter: str = "", q: str = ""):
+        return R(results.rows, R(store.file, rid, n), offset, limit, J(sort, "sort"), J(filter, "filter"), q[:200])
+
+    @app.get("/api/run/{rid}/item/{n}/stats")
+    def item_stats(rid: str, n: int, col: str, filter: str = "", q: str = ""):
+        return R(results.stats, R(store.file, rid, n), col, J(filter, "filter"), q[:200])
+
+    @app.get("/api/run/{rid}/item/{n}/csv")
+    def item_csv(rid: str, n: int, sort: str = "", filter: str = "", q: str = ""):
+        gen = results.csv_chunks(R(store.file, rid, n), J(sort, "sort"), J(filter, "filter"), q[:200])
+        first = R(next, gen)  # run the query once up front so bad input is a 400, not a broken stream
+        return StreamingResponse(itertools.chain([first], gen), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="run{int(rid)}-item{n}.csv"'})
 
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket):
