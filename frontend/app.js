@@ -169,13 +169,14 @@ editor.onDidChangeCursorPosition((e) => { $('#st-pos').textContent = `Ln ${e.pos
 editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveActive());
 editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => runCurrent());
 editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Period, () => stopRun());
-addEventListener('keydown', (e) => { // global shortcuts (Alt-based ones avoid browser-reserved Ctrl+N/W)
-  if (e.defaultPrevented || dlg.open) return;
-  const mod = e.ctrlKey || e.metaKey, alt = e.altKey && !mod;
-  const act = mod && e.key === 's' ? saveActive : mod && e.key === 'Enter' ? runCurrent : mod && e.key === '.' ? stopRun
-    : alt && e.code === 'KeyN' ? () => create(e.shiftKey)() : alt && e.code === 'KeyW' ? () => closeTab(active) : null;
-  if (act) { e.preventDefault(); act(); }
-});
+addEventListener('keydown', (e) => { // global shortcuts: capture phase, so Monaco (focused editor) can never swallow them; Alt-based ones avoid browser-reserved Ctrl+N/W
+  if (dlg.open || e.isComposing) return;
+  const mod = e.ctrlKey || e.metaKey, alt = e.altKey && !mod, k = e.key.toLowerCase();
+  const is = (code, ch) => e.code === code || k === ch; // e.code is layout-independent; e.key fallback covers odd layouts
+  const act = mod && k === 's' ? saveActive : mod && e.key === 'Enter' ? runCurrent : mod && e.key === '.' ? stopRun
+    : alt && is('KeyN', 'n') ? create(e.shiftKey) : alt && is('KeyW', 'w') ? () => closeTab(active) : null;
+  if (act) { e.preventDefault(); e.stopPropagation(); act(); }
+}, true);
 
 // ---- theme: dark (primary) / light; tokens switch via <html data-theme>, then Monaco + xterm are rebuilt from them ----
 function applyTheme(mode) {
@@ -254,46 +255,74 @@ const saveAll = async () => { for (const t of tabs.values()) await save(t); };
 addEventListener('beforeunload', (e) => { if ([...tabs.values()].some((t) => t.dirty)) e.preventDefault(); });
 
 // ---- explorer: tree with keyboard nav (single tab stop, aria-activedescendant) and context menu ----
-function draw(list, el, d) {
+let editing = null, rendering = false; // inline edit state: {mode:'new'|'rename', dir, parent, node, value, range, fresh, busy}
+function inputEl() { // the in-tree name box; Enter commits, Esc cancels, blur commits (empty = cancel)
+  const e = editing, inp = h('input', { className: 'rin', value: e.value, spellcheck: false, autocomplete: 'off', ariaLabel: e.mode === 'rename' ? 'New name' : e.dir ? 'New folder name' : 'New file name' });
+  inp.oninput = () => { e.value = inp.value; };
+  inp.onkeydown = (ev) => { ev.stopPropagation(); if (ev.key === 'Enter') { ev.preventDefault(); commit(); } else if (ev.key === 'Escape') { ev.preventDefault(); cancelEdit(); } };
+  inp.onblur = () => { if (!rendering) commit(true); };
+  for (const t of ['click', 'dblclick', 'pointerdown', 'contextmenu']) inp.addEventListener(t, (ev) => ev.stopPropagation());
+  return inp;
+}
+function draw(list, el, d, parent) {
+  if (editing?.mode === 'new' && editing.parent === parent) { // new-item row sits at the top of its folder
+    const row = h('div', { className: 'row edit', role: 'presentation' }, h('span', { className: 'chev' }), fileIcon({ name: '', dir: editing.dir }), inputEl());
+    row.style.setProperty('--d', d); el.append(row);
+  }
   for (const n of list) {
-    const open = n.dir && expanded.has(n.path), id = 'row-' + flat.length;
-    const row = h('div', { id, className: 'row' + (open ? ' open' : '') + (sel.path === n.path ? ' sel' : ''), title: n.path, role: 'treeitem', ariaSelected: sel.path === n.path, ariaLevel: d + 1 },
-      n.dir ? ic('chev', 'chev') : h('span', { className: 'chev' }), fileIcon(n), h('span', { className: 'nm', textContent: n.name }));
+    const open = n.dir && expanded.has(n.path), id = 'row-' + flat.length, renaming = editing?.mode === 'rename' && editing.node.path === n.path;
+    const row = h('div', { id, className: 'row' + (open ? ' open' : '') + (sel.path === n.path ? ' sel' : '') + (renaming ? ' edit' : ''), title: n.path, role: 'treeitem', ariaSelected: sel.path === n.path, ariaLevel: d + 1 },
+      n.dir ? ic('chev', 'chev') : h('span', { className: 'chev' }), fileIcon(n), renaming ? inputEl() : h('span', { className: 'nm', textContent: n.name }));
     if (n.dir) row.setAttribute('aria-expanded', open);
     row.style.setProperty('--d', d);
     row.onclick = () => { sel = { path: n.path, dir: n.dir }; if (n.dir) toggle(n); else { renderTree(); openFile(n.path); } };
     row.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); sel = { path: n.path, dir: n.dir }; renderTree(); nodeMenu(n, e.clientX, e.clientY); };
     flat.push(n); el.append(row);
-    if (open) draw(n.children, el, d + 1);
+    if (open) draw(n.children, el, d + 1, n.path);
   }
 }
 function renderTree() {
-  const t = $('#tree'); flat = []; t.replaceChildren(); draw(nodes, t, 0);
-  if (loaded && !nodes.length) t.append(h('div', { className: 'empty' }, ic('folder'), h('b', { textContent: 'Workspace is empty' }), h('small', { textContent: 'Right-click here or use + to create a file' })));
-  const i = flat.findIndex((n) => n.path === sel.path);
-  if (i >= 0) { t.setAttribute('aria-activedescendant', 'row-' + i); $('#row-' + i).scrollIntoView({ block: 'nearest' }); } else t.removeAttribute('aria-activedescendant');
+  const t = $('#tree'); flat = []; rendering = true; // rendering: removing the focused input fires blur, which must not commit
+  t.replaceChildren(); draw(nodes, t, 0, '');
+  if (loaded && !nodes.length && !editing) t.append(h('div', { className: 'empty' }, ic('folder'), h('b', { textContent: 'Workspace is empty' }), h('small', { textContent: 'Right-click here or use + to create a file' })));
+  const i = flat.findIndex((n) => n.path === sel.path), inp = t.querySelector('.rin');
+  if (inp) {
+    t.removeAttribute('aria-activedescendant'); inp.focus();
+    if (editing.fresh) { inp.setSelectionRange(...editing.range); editing.fresh = false; inp.closest('.row').scrollIntoView({ block: 'nearest' }); } else inp.setSelectionRange(inp.value.length, inp.value.length);
+  } else if (i >= 0) { t.setAttribute('aria-activedescendant', 'row-' + i); $('#row-' + i).scrollIntoView({ block: 'nearest' }); } else t.removeAttribute('aria-activedescendant');
+  rendering = false;
+}
+function startEdit(e) { editing = { ...e, fresh: true, busy: false }; if (e.parent) expanded.add(e.parent); renderTree(); }
+function cancelEdit() { if (!editing) return; editing = null; renderTree(); $('#tree').focus(); }
+async function commit(fromBlur) {
+  const e = editing; if (!e || e.busy) return;
+  const name = e.value.trim();
+  if (!name || (e.mode === 'new' && !e.dir && name === '.py') || (e.mode === 'rename' && name === e.node.name)) return cancelEdit();
+  e.busy = true;
+  try {
+    if (e.mode === 'new') {
+      const path = join(e.parent, name);
+      await api('/api/create', 'POST', { path, dir: e.dir });
+      editing = null; if (e.dir) expanded.add(path);
+      await loadTree(); if (e.dir) $('#tree').focus(); else openFile(path);
+    } else {
+      const n = e.node, dst = join(dirname(n.path), name), was = active;
+      await saveAll();
+      await api('/api/rename', 'POST', { src: n.path, dst });
+      editing = null;
+      for (const p of [...tabs.keys()]) if (under(p, n.path)) closeTab(p, true);
+      await loadTree(); $('#tree').focus();
+      if (was && under(was, n.path)) openFile(dst + was.slice(n.path.length));
+    }
+  } catch (err) { // keep the box open so the name can be fixed (blur just gives up)
+    toast(err.message); if (editing === e) { e.busy = false; if (fromBlur) cancelEdit(); else $('#tree .rin')?.focus(); }
+  }
 }
 const toggle = (n) => { expanded.has(n.path) ? expanded.delete(n.path) : expanded.add(n.path); renderTree(); };
 const loadTree = guard(async () => { nodes = await api('/api/tree'); loaded = true; renderTree(); });
 const parentDir = () => (sel.dir ? sel.path : dirname(sel.path));
-const create = (dir) => guard(async () => {
-  const name = await ask({ title: dir ? 'New folder' : 'New file', msg: parentDir() ? 'In ' + parentDir() + '/' : 'In the workspace root', value: dir ? '' : '.py', ok: 'Create' });
-  if (!name) return;
-  const path = join(parentDir(), name);
-  await api('/api/create', 'POST', { path, dir });
-  if (parentDir()) expanded.add(parentDir());
-  if (dir) expanded.add(path);
-  await loadTree(); if (!dir) openFile(path);
-});
-const rename = guard(async (n) => {
-  const name = await ask({ title: 'Rename', msg: n.path, value: n.name, ok: 'Rename' }); if (!name || name === n.name) return;
-  const dst = join(dirname(n.path), name), was = active;
-  await saveAll();
-  await api('/api/rename', 'POST', { src: n.path, dst });
-  for (const p of [...tabs.keys()]) if (under(p, n.path)) closeTab(p, true);
-  await loadTree();
-  if (was && under(was, n.path)) openFile(dst + was.slice(n.path.length));
-});
+const create = (dir) => () => startEdit({ mode: 'new', dir, parent: parentDir(), value: dir ? '' : '.py', range: [0, 0] }); // '.py' pre-filled, caret in front
+const rename = (n) => startEdit({ mode: 'rename', node: n, parent: dirname(n.path), value: n.name, range: [0, !n.dir && n.name.includes('.') ? n.name.lastIndexOf('.') : n.name.length] });
 const remove = guard(async (n) => {
   if (!(await ask({ title: 'Delete ' + (n.dir ? 'folder' : 'file') + '?', msg: n.path + (n.dir ? ' and everything in it will be deleted.' : ' will be deleted.'), ok: 'Delete', danger: true }))) return;
   await api('/api/file?path=' + encodeURIComponent(n.path), 'DELETE');

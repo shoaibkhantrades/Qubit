@@ -94,6 +94,8 @@ body.dragging{user-select:none}
 .row.sel::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--accent)}
 #tree:not(:focus-within) .row.sel::before{opacity:.5}
 .row .nm{flex:1;overflow:hidden;text-overflow:ellipsis}
+.row.edit{cursor:default}.row.edit:hover{background-color:transparent}
+.rin{flex:1;min-width:0;height:20px;padding:0 6px;font:13px var(--ui);background:var(--ink);color:var(--text);border:1px solid var(--accent);border-radius:var(--r1);outline:0}
 .row .chev{width:12px;height:12px;color:var(--dim);transition:transform .12s}.row .chev svg{width:12px;height:12px}.row.open .chev{transform:rotate(90deg)}
 .ft-dir,.ft-md,.ft-txt{color:var(--dim)}.ft-py{color:var(--accent)}.ft-json,.ft-yaml{color:var(--amber)}.ft-js,.ft-html,.ft-css,.ft-sh{color:var(--violet)}
 
