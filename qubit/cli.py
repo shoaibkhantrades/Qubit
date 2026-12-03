@@ -106,7 +106,7 @@ def cmd_data(a) -> int:
             print(f"{int(v['ok'].sum())}/{v.height} files OK")
             return int(not v["ok"].all())
         elif c == "symbols":
-            print(data.symbols(a.market, a.quote or None, ranges=a.ranges, refresh=a.refresh))
+            print(data.symbols(a.market, a.quote or None, ranges=not a.fast, refresh=a.refresh))
         elif c == "rm":
             print(f"removed {sum(data.remove(s, a.market) for s in a.symbols)} dataset(s)")
     except (ValueError, DataError, OSError) as e:
@@ -154,7 +154,7 @@ def main(argv=None) -> None:
     q = ds.add_parser("symbols", help="symbols on data.binance.vision (incl. delisted)")
     q.add_argument("--market", choices=["spot", "um", "cm"], default="spot")
     q.add_argument("--quote", default="USDT", help="quote asset filter ('' = all)")
-    q.add_argument("--ranges", action="store_true", help="fill first/last month (slow)")
+    q.add_argument("--fast", action="store_true", help="skip per-symbol ranges (listed becomes null)")
     q.add_argument("--refresh", action="store_true")
     a = ap.parse_args(argv)
     sys.exit({"start": cmd_start, "doctor": cmd_doctor, "update": cmd_update, "assets": cmd_assets, "data": cmd_data,

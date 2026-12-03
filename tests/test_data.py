@@ -300,15 +300,17 @@ def test_import_csv_sql_remove_synthetic(tmp_path, srv):
         and (sy["low"] <= sy[["open", "close"]].min_horizontal()).all() and sy.equals(qb.data.synthetic(500, seed=3, freq="1h"))
 
 
-def test_symbols_table_filters_leveraged(srv):
+def test_symbols_table_filters_leveraged_and_listed_flag(srv):
+    from datetime import datetime, timedelta, timezone
+    prev = (datetime.now(timezone.utc).replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
     for s in ("BTCUSDT", "BTCUPUSDT", "JUPUSDT", "ETHBTC", "OLDUSDT"):
-        srv.add(kkey(0, "2024-01", s), kcsv(T0, [0]))
-    for s in ("BTCUSDT", "BTCUPUSDT", "JUPUSDT"):
-        srv.add(kkey(0, "2024-01-01", s, "daily"), kcsv(T0, [0]))
+        srv.add(kkey(0, "2024-01" if s in ("OLDUSDT", "ETHBTC") else prev, s), kcsv(T0, [0]))
+        srv.add(kkey(0, "2024-01-01", s, "daily"), kcsv(T0, [0]))  # daily folders keep delisted symbols too
     t = qb.data.symbols()
-    assert t["symbol"].to_list() == ["BTCUSDT", "JUPUSDT", "OLDUSDT"] and t.filter(pl.col("symbol") == "OLDUSDT")["listed"][0] is False
+    assert t["symbol"].to_list() == ["BTCUSDT", "JUPUSDT", "OLDUSDT"]  # leveraged BTCUP out, JUP (base ends in UP) kept, ETHBTC not USDT
+    assert t["listed"].to_list() == [True, True, False] and t["first_month"][0] == prev and t["last_month"][2] == "2024-01"
     assert qb.data.symbols(include_delisted=False)["symbol"].to_list() == ["BTCUSDT", "JUPUSDT"]
-    assert qb.data.symbols(ranges=True).filter(pl.col("symbol") == "BTCUSDT")["first_month"][0] == "2024-01"
+    assert qb.data.symbols(ranges=False)["listed"].to_list() == [True, True, False]  # fresh cache with ranges is reused
 
 
 def test_qb_outside_qubit_is_lazy_and_works(tmp_path):
