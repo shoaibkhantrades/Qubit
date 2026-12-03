@@ -3,14 +3,14 @@ import asyncio, atexit, codecs, os, shutil, signal, subprocess, sys, tempfile, t
 from pathlib import Path
 
 from . import ROOT
-from .results import RunStore, follow
+from .results import RunStore, error_item, follow
 
 WIN = os.name == "nt"
 
 
 class Runner:
     def __init__(self, workspace: Path, python: str = sys.executable, runs: RunStore | None = None):
-        self.workspace, self.python, self.proc, self.stopped = workspace, python, None, False
+        self.workspace, self.python, self.proc, self.stopped, self.run_id = workspace, python, None, False, None
         if runs is None:  # standalone/tests: throw-away store, removed at exit
             tmp = tempfile.mkdtemp(prefix="qubit-runs-")
             atexit.register(shutil.rmtree, tmp, True)
@@ -27,7 +27,8 @@ class Runner:
         if self.busy:
             raise RuntimeError("a run is already in progress")
         rel = script.relative_to(self.workspace).as_posix()
-        run_id, run_dir = self.runs.new(rel)  # persistent .qubit/runs/<id>/ = QB_RUN_DIR (meta.json, items.jsonl, data/)
+        run_id, run_dir = self.runs.new(rel)
+        self.run_id, err = run_id, ""  # persistent .qubit/runs/<id>/ = QB_RUN_DIR (meta.json, items.jsonl, data/)
         env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1",
                "FORCE_COLOR": "1", "QB_RUN_DIR": str(run_dir),
                "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")]))}
@@ -45,11 +46,14 @@ class Runner:
         loop = asyncio.get_running_loop()
 
         async def pump(stream, name):
+            nonlocal err
             dec = codecs.getincrementaldecoder("utf-8")("replace")
             while True:
                 chunk = await loop.run_in_executor(None, stream.read1, 65536)
                 text = dec.decode(chunk, final=not chunk)
                 if text:
+                    if name == "stderr":
+                        err = (err + text)[-8000:]
                     await send({"type": "output", "stream": name, "data": text})
                 if not chunk:
                     return
@@ -61,6 +65,8 @@ class Runner:
             tail = asyncio.create_task(follow(run_dir, send, done))
             await asyncio.gather(pump(proc.stdout, "stdout"), pump(proc.stderr, "stderr"))
             code = await loop.run_in_executor(None, proc.wait)
+            if code != 0 and not self.stopped:
+                error_item(run_dir, err, code)  # before the final drain, so the card streams like any item
             done.set()
             await tail  # final drain: every item written before exit reaches the client before `exit`
             secs = round(time.monotonic() - t0, 2)
@@ -68,7 +74,7 @@ class Runner:
             await send({"type": "exit", "code": code, "seconds": secs, "stopped": self.stopped, "run": run_id})
         finally:
             self.stop()
-            self.proc = None
+            self.proc = self.run_id = None
 
     def stop(self) -> bool:
         p = self.proc

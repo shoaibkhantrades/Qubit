@@ -49,6 +49,29 @@ try:
                 assert m["code"] == 0, m
                 break
         assert {"table", "plot", "metrics"} <= kinds, kinds
+    H = {"X-Qubit-Token": token, "Content-Type": "application/json"}
+    call = lambda method, path, body=None: json.load(http.open(urllib.request.Request(base + path, json.dumps(body).encode() if body else None, H, method=method), timeout=15))
+    call("PUT", "/api/file", {"path": "_smoke_fail.py", "content": "import qb\nqb.text('partial')\nraise ValueError('smoke boom')\n"})
+    try:  # Phase 2.5: a failing run streams an error card (stderr tail), the run store restores it over REST, and the run can be deleted
+        with connect(f"ws://{base[len('http://'):]}/ws?token={token}") as ws:
+            ws.send(json.dumps({"type": "run", "path": "_smoke_fail.py"}))
+            items, rid = [], None
+            while True:
+                m = json.loads(ws.recv(timeout=60))
+                rid = m.get("run", rid)
+                if m["type"] == "result":
+                    items.append(m["item"])
+                if m["type"] == "exit":
+                    assert m["code"] == 1, m
+                    break
+        err = [i for i in items if i.get("id") == "__error"]
+        assert len(err) == 1 and "smoke boom" in err[0]["text"] and err[0]["opts"] == {"error": True}, items
+        assert any(i.get("id") == "__error" for i in call("GET", f"/api/run/{rid}/items")["items"])
+        assert call("DELETE", f"/api/run/{rid}") == {"ok": True}
+        assert rid not in [r["id"] for r in call("GET", "/api/runs")]
+    finally:
+        call("DELETE", "/api/file?path=_smoke_fail.py")
+    assert get("/static/results.js").status == 200
     print("smoke OK")
 finally:
     p.terminate()

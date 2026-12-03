@@ -78,6 +78,15 @@ class RunStore:
         for old in self.ids()[self.keep:]:
             shutil.rmtree(self.root / str(old), ignore_errors=True)
 
+    def delete(self, rid: str) -> None:
+        shutil.rmtree(self.dir(rid), ignore_errors=True)
+
+    def clear(self, keep: str | None = None) -> int:
+        gone = [i for i in self.ids() if str(i) != keep]
+        for i in gone:
+            shutil.rmtree(self.root / str(i), ignore_errors=True)
+        return len(gone)
+
     def dir(self, rid: str) -> Path:
         if not isinstance(rid, str) or not RUN_ID.fullmatch(rid):
             raise ResultError("invalid run id")
@@ -120,6 +129,18 @@ class RunStore:
         return p
 
 
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+ERR_N = 900_000_000  # reserved item number of the synthetic error card (user items count from 1)
+
+
+def error_item(run_dir: Path, tail: str, code) -> None:
+    """Append the error card of a failed run (non-zero exit) to items.jsonl; it is restored with the run like any item."""
+    text = ANSI.sub("", tail).strip()[-4000:] or "(no stderr output)"
+    it = {"n": ERR_N, "kind": "text", "title": f"Run failed (exit {code})", "tab": "Error", "id": "__error", "text": text, "opts": {"error": True}}
+    with open(Path(run_dir) / "items.jsonl", "ab") as f:
+        f.write((json.dumps(it, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
+
+
 async def follow(run_dir: Path, send, done: asyncio.Event) -> None:
     """Poll items.jsonl (~100 ms) and forward every complete item over the WebSocket; drains once more after `done`."""
     tail = Tail(run_dir)
@@ -156,11 +177,13 @@ def _expr(pl, schema, f):
     if op == "isnull":
         return col.is_null()
     num = dt.is_numeric()
+    if op == "=" and dt.is_temporal() and v is not None:  # "2023-05-01" matches every timestamp of that day
+        return col.cast(pl.Utf8).str.starts_with(str(v)).fill_null(False)
     try:
         if op == "between":
             lo, hi = v
             lo, hi = (float(lo), float(hi)) if num else (str(lo), str(hi))
-            return (col if num else col.cast(pl.Utf8)).is_between(lo, hi).fill_null(False)
+            return (col if num else col.cast(pl.Utf8)).is_between(pl.lit(lo), pl.lit(hi)).fill_null(False)  # lit: bare strings would be read as column names
         if op == "contains":
             return col.cast(pl.Utf8).str.to_lowercase().str.contains(str(v).lower(), literal=True).fill_null(False)
         c, v = (col, float(v)) if num else (col, v == "true" or v is True) if dt == pl.Boolean else (col.cast(pl.Utf8), str(v))

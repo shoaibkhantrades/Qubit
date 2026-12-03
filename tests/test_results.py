@@ -168,3 +168,108 @@ def test_runner_streams_items_in_order_and_keeps_run_dir(tmp_path):
     assert got == ["one", "result", "two", "clear", "last"]  # nothing lost before `exit`, order kept
     meta = runs.meta("1")
     assert meta["code"] == 0 and meta["seconds"] is not None and (runs.dir("1") / "items.jsonl").is_file()  # run folder survives the run
+
+
+# ---- Phase 2.5 ----
+def test_table_opts_validated_and_lazyframe(rd):
+    pl = pytest.importorskip("polars")
+    df = pl.DataFrame({"pnl": [1.5, -2.0], "t": ["a", "b"]})
+    qb.table(df.lazy(), formats={"pnl": {"decimals": 2}}, colors={"pnl": "diverging"}, sort="-pnl", freeze=True, span="full", title="T")
+    it = lines(rd)[0]
+    assert it["rows"] == 2 and it["opts"]["formats"]["pnl"] == {"decimals": 2} and it["opts"]["span"] == "full" and it["opts"]["sort"] == "-pnl"
+    with pytest.raises(ValueError, match="unknown column"):
+        qb.table(df, formats={"nope": {"decimals": 1}})
+    assert len(lines(rd)) == 1  # the rejected call wrote nothing
+
+
+def test_lttb_downsample_keeps_shape_and_extremes():
+    from qb.show import downsample, lttb
+    n = 300_000
+    x, y = np.arange(n), np.sin(np.arange(n) / 5000.0)
+    y[123_456] = 5.0  # a spike must survive
+    spec, info = downsample({"data": [{"type": "scatter", "mode": "lines", "x": x, "y": y}, {"type": "bar", "x": [1], "y": [1]}]}, 200_000)
+    t = spec["data"][0]
+    assert info == [n, 50_000] and len(t["x"]) == len(t["y"]) == 50_000 and t["x"][0] == 0 and t["x"][-1] == n - 1 and t["y"].max() == 5.0
+    assert (np.diff(t["x"]) > 0).all() and spec["data"][1]["y"] == [1]  # still ordered, other traces untouched
+    assert downsample({"data": [{"type": "scatter", "x": x, "y": y}]}, 0)[1] is None  # disabled
+    assert downsample({"data": [{"type": "scatter", "mode": "markers", "x": x, "y": y}]}, 1000)[1] is None  # markers are not thinned
+    assert len(lttb(np.arange(10.0), np.arange(10.0), 50)) == 10  # n >= len: identity
+
+
+def test_plot_downsample_flag_and_datetime_x(rd):
+    x = np.arange("2000-01-01", "2000-01-01T05:00", dtype="datetime64[s]")  # 18000 points
+    qb.plot({"data": [{"type": "scatter", "x": x, "y": np.cos(np.arange(x.size) / 7.0)}]}, max_points=8000, title="p")
+    qb.plot({"data": [{"type": "scatter", "x": x[:600], "y": np.arange(600.0)}]}, max_points=100, title="small")  # target (2000) >= len: untouched
+    a, b = lines(rd)
+    assert a["opts"]["downsampled"] == [18000, 2000] and "downsampled" not in b["opts"]
+    spec = json.loads((rd / "data" / a["file"]).read_text("utf-8"))
+    assert spec["data"][0]["x"][0].startswith("2000-01-01T00:00:00") and len(spec["data"][0]["x"]) == 2000
+
+
+def test_progress_item_and_validation(rd, capsys):
+    qb.progress(3, 10, title="Sweep")
+    qb.progress(0.5)
+    it = lines(rd)
+    assert it[0]["kind"] == "metrics" and it[0]["id"] == "progress" and it[0]["opts"]["progress"] == 0.3 and it[0]["metrics"][1]["value"] == "3 / 10"
+    assert it[1]["opts"]["progress"] == 0.5 and it[1]["id"] == "progress"
+    with pytest.raises(ValueError):
+        qb.progress(11, 10)
+
+
+def test_error_card_and_delete_runs(tmp_path):
+    import asyncio
+    from qubit.runner import Runner
+    from qubit.results import ERR_N
+    (tmp_path / "bad.py").write_text("import qb\nqb.text('before')\nraise RuntimeError('boom 42')\n", encoding="utf-8")
+    (tmp_path / "ok.py").write_text("print('fine')\n", encoding="utf-8")
+    runs, msgs = RunStore(tmp_path / "runs"), []
+
+    async def send(m):
+        msgs.append(m)
+
+    r = Runner(tmp_path, runs=runs)
+    asyncio.run(asyncio.wait_for(r.run(tmp_path / "bad.py", send), 60))
+    err = [m["item"] for m in msgs if m["type"] == "result" and m["item"].get("id") == "__error"]
+    assert len(err) == 1 and err[0]["n"] == ERR_N and err[0]["opts"] == {"error": True} and "RuntimeError: boom 42" in err[0]["text"] and "\x1b" not in err[0]["text"]
+    assert msgs[-1]["code"] == 1 and runs.item("1", ERR_N)["title"] == "Run failed (exit 1)"  # persisted: restored with the run
+    msgs.clear()
+    asyncio.run(asyncio.wait_for(r.run(tmp_path / "ok.py", send), 60))
+    assert not any(m["type"] == "result" for m in msgs)  # success: no error card
+    assert runs.clear() == 2 and runs.ids() == []
+
+
+def test_delete_run_endpoints(tmp_path):
+    c, ws, H = client_for(tmp_path)
+    store = c.app.state.runner.runs
+    a, _ = store.new("a.py")
+    b, _ = store.new("b.py")
+    assert c.delete(f"/api/run/{a}").status_code == 401
+    assert c.delete(f"/api/run/{a}", headers=H).json() == {"ok": True} and [m["id"] for m in c.get("/api/runs", headers=H).json()] == [b]
+    assert c.delete("/api/run/..%2fx", headers=H).status_code in (400, 404) and c.delete("/api/run/99", headers=H).status_code == 404
+    assert c.delete("/api/runs", headers=H).json()["deleted"] == 1 and c.get("/api/runs", headers=H).json() == []
+
+
+def test_running_run_cannot_be_deleted(tmp_path):
+    c, ws, H = client_for(tmp_path)
+    (ws / "slow.py").write_text("import time\nprint('go', flush=True)\ntime.sleep(20)\n", encoding="utf-8")
+    with c.websocket_connect("ws://127.0.0.1:8765/ws?token=tok") as s:
+        s.send_json({"type": "run", "path": "slow.py"})
+        rid = s.receive_json()["run"]
+        assert c.delete(f"/api/run/{rid}", headers=H).status_code == 409
+        assert c.delete("/api/runs", headers=H).json()["deleted"] == 0  # the live run is kept
+        s.send_json({"type": "stop"})
+        while s.receive_json()["type"] != "exit":
+            pass
+
+
+def test_restore_over_rest_and_temporal_filter(tmp_path):
+    pl = pytest.importorskip("polars")
+    import datetime as dt
+    c, ws, H = client_for(tmp_path)
+    rid, d = c.app.state.runner.runs.new("t.py")
+    pl.DataFrame({"t": [dt.datetime(2024, 5, 1, 9), dt.datetime(2024, 5, 1, 17), dt.datetime(2024, 5, 2, 9)]}).write_parquet(d / "data" / "1.parquet")
+    (d / "items.jsonl").write_text(json.dumps({"n": 1, "kind": "table", "file": "1.parquet", "rows": 3, "columns": [{"name": "t", "dtype": "Datetime(time_unit='us', time_zone=None)"}]}) + "\n")
+    got = c.get(f"/api/run/{rid}/items", headers=H).json()  # what the viewer calls after a reload / reconnect
+    assert got["meta"]["path"] == "t.py" and got["items"][0]["rows"] == 3 and c.get("/api/runs", headers=H).json()[0]["id"] == rid
+    f = lambda op, v: c.get(f"/api/run/{rid}/item/1/rows", headers=H, params={"filter": json.dumps([{"col": "t", "op": op, "value": v}])}).json()["total"]
+    assert f("=", "2024-05-01") == 2 and f(">=", "2024-05-02") == 1 and f("between", ["2024-05-01", "2024-05-01 23:59"]) == 2

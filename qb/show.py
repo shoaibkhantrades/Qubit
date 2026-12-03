@@ -81,8 +81,54 @@ def _item(kind, title, tab, id, opts, **extra) -> dict:
     return it
 
 
+def lttb(x: np.ndarray, y: np.ndarray, n: int) -> np.ndarray:
+    """Largest-Triangle-Three-Buckets: indices of n points that keep the visual shape of a line (numpy only)."""
+    m = len(x)
+    if n >= m or n < 3:
+        return np.arange(m)
+    size, a, idx = (m - 2) / (n - 2), 0, [0]
+    for i in range(n - 2):
+        s, e, ne = int(i * size) + 1, int((i + 1) * size) + 1, min(int((i + 2) * size) + 1, m)
+        ax, ay = x[a], y[a]
+        area = np.abs((ax - x[e:ne].mean()) * (y[s:e] - ay) - (ax - x[s:e]) * (y[e:ne].mean() - ay))
+        a = s + int(area.argmax())
+        idx.append(a)
+    idx.append(m - 1)
+    return np.asarray(idx)
+
+
+def downsample(obj, limit: int = 200_000):
+    """Plot spec -> (spec, [orig, kept] or None). Line traces (scatter/scattergl with lines, numeric/datetime x,y) above `limit`
+    points are reduced with LTTB to limit//4 points (min 2000). Only x/y are thinned; limit=0 disables."""
+    if hasattr(obj, "to_plotly_json"):
+        obj = obj.to_plotly_json()
+    if not limit or not isinstance(obj, dict) or not isinstance(obj.get("data"), (list, tuple)):
+        return obj, None
+    out, info = [], None
+    for t in obj["data"]:
+        try:
+            ok = isinstance(t, dict) and t.get("type", "scatter") in ("scatter", "scattergl") and "lines" in (t.get("mode") or "lines")
+            y = np.asarray(t["y"]) if ok else None
+            tgt = max(2000, limit // 4)
+            if y is None or y.ndim != 1 or y.dtype.kind not in "iuf" or len(y) <= limit or len(y) <= tgt:
+                raise ValueError
+            x = np.asarray(t["x"]) if t.get("x") is not None else np.arange(len(y))
+            xn = x.astype("datetime64[ms]").astype("int64") if x.dtype.kind == "M" else x
+            if x.shape != y.shape or xn.dtype.kind not in "iuf":
+                raise ValueError
+            fin = np.flatnonzero(np.isfinite(y) & np.isfinite(xn.astype("float64")))
+            keep = fin[lttb(xn[fin].astype("float64"), y[fin].astype("float64"), tgt)]
+            out.append({**t, "x": x[keep], "y": y[keep]})
+            info = [(info or [0, 0])[0] + len(y), (info or [0, 0])[1] + len(keep)]
+        except (ValueError, KeyError, TypeError):
+            out.append(t)
+    return ({**obj, "data": out} if info else obj), info
+
+
 def _frame(obj):
     import polars as pl
+    if isinstance(obj, pl.LazyFrame):
+        obj = obj.collect()
     if isinstance(obj, pl.DataFrame):
         return obj
     if isinstance(obj, pl.Series):
@@ -148,6 +194,10 @@ def show(obj, title=None, tab=None, id=None, kind=None, **opts):
         return _emit(_item(kind, title, tab, id, opts, metrics=_json(rows)))
     if kind == "table":
         df = _frame(obj)
+        for key in ("formats", "colors"):  # fail early in the script, not silently in the viewer
+            bad = [c for c in (opts.get(key) or {}) if c not in df.columns]
+            if bad:
+                raise ValueError(f"{key}: unknown column(s) {bad}; table has {df.columns}")
         if standalone:
             return print((f"== {title} ==\n" if title else "") + _ascii(df))
         it = _item(kind, title, tab, id, opts, file="")
@@ -156,6 +206,9 @@ def show(obj, title=None, tab=None, id=None, kind=None, **opts):
         it["rows"], it["columns"] = df.height, [{"name": c, "dtype": str(t)} for c, t in df.schema.items()]
         return _emit(it)
     if kind == "plot":
+        obj, ds = downsample(obj, int(opts.get("max_points", 200_000)))
+        if ds:
+            opts["downsampled"] = ds
         spec = _json(obj)
         if standalone:
             return print(f"[plot: {title or 'untitled'}, {len(spec.get('data', []))} traces]")
@@ -186,6 +239,18 @@ def _parquet(df) -> bytes:
     b = io.BytesIO()
     df.write_parquet(b)
     return b.getvalue()
+
+
+def progress(value, total=None, id="progress", title="Progress", tab=None, label=None, **o):
+    """Live progress card (same `id` replaces it). `total` given: value/total; else value is a 0..1 fraction."""
+    v, t = float(value), (float(total) if total else None)
+    if not 0 <= v <= (t or 1) + 1e-9:
+        raise ValueError("progress: value must be within 0..total (0..1 when total is omitted)")
+    f = v / t if t else v
+    rows = {label or "Progress": f"{f * 100:.0f}%", **({"Done": f"{v:g} / {t:g}"} if t else {})}
+    if _dir() is None:
+        return print(f"[{title}] {f * 100:.0f}%" + (f" ({v:g}/{t:g})" if t else ""))
+    return show(rows, title, tab, id, "metrics", progress=round(f, 6), **o)
 
 
 def clear():

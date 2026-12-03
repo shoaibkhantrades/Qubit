@@ -245,6 +245,17 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
     def list_runs():
         return store.runs()
 
+    @app.delete("/api/run/{rid}")
+    def delete_run(rid: str):
+        if runner.busy and runner.run_id == rid:
+            raise HTTPException(409, "run is still running")
+        R(store.delete, rid)
+        return {"ok": True}
+
+    @app.delete("/api/runs")
+    def clear_runs():
+        return {"ok": True, "deleted": store.clear(runner.run_id if runner.busy else None)}
+
     @app.get("/api/run/{rid}/items")
     def run_items(rid: str):
         return {"meta": R(store.meta, rid) or {"id": rid}, "items": R(store.items, rid)}

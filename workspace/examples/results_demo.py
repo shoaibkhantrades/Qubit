@@ -47,7 +47,9 @@ n = 100_000
 qb.table(pl.DataFrame({"id": np.arange(n), "symbol": rng.choice(["BTC", "ETH", "SOL", "BNB"], n), "side": rng.choice(["long", "short"], n),
                        "pnl": np.round(rng.normal(5, 120, n), 2), "ret": rng.normal(0.001, 0.02, n),
                        "entry": np.datetime64("2023-01-01T00:00", "ms") + (rng.integers(0, 525_600, n) * 60_000).astype("timedelta64[ms]")}),
-         title="100k synthetic trades", tab="Trades", height=520)
+         title="100k synthetic trades", tab="Trades", height=520, span="full", freeze=True, sort="-pnl",
+         formats={"pnl": {"decimals": 2, "prefix": "$"}, "ret": {"percent": 2}, "entry": {"datetime": "%Y-%m-%d %H:%M"}},
+         colors={"pnl": "diverging", "ret": "bar"})  # formats/colors/sort/freeze/span: viewer options, data stays full precision
 
 qb.html("""<body style="margin:0;font:14px sans-serif;background:#111;color:#eee;display:grid;place-items:center;height:100vh">
 <div><b id=t>Sandboxed HTML</b><br><button onclick="t.textContent='Script ran inside the sandbox'">Run script</button></div></body>""", title="HTML item", tab="Summary", height=140)
@@ -55,5 +57,6 @@ qb.html("""<body style="margin:0;font:14px sans-serif;background:#111;color:#eee
 for i in range(1, 11):  # live update: same id replaces the card
     qb.plot({"data": [{"type": "bar", "x": ["done", "left"], "y": [i * 10, 100 - i * 10]}], "layout": {"title": {"text": f"Progress {i * 10}%"}, "yaxis": {"range": [0, 100]}}},
             title="Progress", tab="Live", id="progress", height=260)
+    qb.progress(i, 10, id="steps", title="Steps", tab="Live")
     print(f"step {i}/10", flush=True)
     time.sleep(0.4)

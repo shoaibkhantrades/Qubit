@@ -13,6 +13,7 @@ const C = (n) => getComputedStyle(root).getPropertyValue('--' + n).trim(); // de
 
 // ---- icons: 16px stroke icons, one map, no sprite ----
 const ICONS = {
+  log: '<path d="M2.5 13.5h11M2.5 13.5V2.5M4.5 11.5c1.5 0 2.2-.4 3-2.4S9.5 5 13 4.5"/>', slider: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11" opacity=".45"/><rect x="5" y="2.5" width="3" height="3" rx=".8"/><rect x="9" y="10.5" width="3" height="3" rx=".8"/>', pin: '<path d="M6 2.2h4M7 2.2v4.3L4.8 8.6v1h6.4v-1L9 6.5V2.2M8 9.6v4.2"/>',
   play: '<path d="M4.5 2.8v10.4l8.5-5.2z" fill="currentColor" stroke="none"/>', stop: '<rect x="3.5" y="3.5" width="9" height="9" rx="1.2" fill="currentColor" stroke="none"/>',
   file: '<path d="M4 1.8h5l3.2 3.2v9.2H4zM9 1.8V5h3.2"/>', code: '<path d="M4 1.8h5l3.2 3.2v9.2H4zM9 1.8V5h3.2M6.6 8.4 5.4 9.8l1.2 1.4M9.4 8.4l1.2 1.4-1.2 1.4"/>', text: '<path d="M4 1.8h5l3.2 3.2v9.2H4zM9 1.8V5h3.2M6 8.2h4M6 10.2h4M6 12.2h2.4"/>',
   folder: '<path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3.3l1.4 1.5H13c.7 0 1.2.5 1.2 1.2v6.3c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z"/>',
@@ -151,15 +152,15 @@ const MONO = C('mono');
 await Promise.all(['400 13px "JetBrains Mono"', '500 13px "JetBrains Mono"', '400 13px Inter', '500 13px Inter', '700 16px "Space Grotesk"'].map((f) => document.fonts.load(f))).catch(() => {}); // vendored fonts must be ready before xterm/Monaco measure glyphs
 const ANSI = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white', 'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite'];
 const termTheme = () => ({ background: C('ink'), foreground: C('text'), selectionBackground: C('accent') + '55', cursor: C('ink'), ...Object.fromEntries(ANSI.map((k, i) => [k, C('a' + i)])) });
+let buf = '', raf = 0;
 const term = new Terminal({ disableStdin: true, convertEol: true, scrollback: 100000, fontFamily: MONO, fontSize: 13, fontWeight: '400', fontWeightBold: '500', lineHeight: 1.25, cursorBlink: false, minimumContrastRatio: 4.5, theme: termTheme() });
 const fit = new FitAddon.FitAddon();
 term.loadAddon(fit);
 term.open($('#p-console'));
-const resetTerm = () => { term.reset(); term.write('\x1b[?25l'); };
+const resetTerm = () => { buf = ''; term.reset(); term.write('\x1b[?25l'); };
 resetTerm();
-new ResizeObserver(() => { try { fit.fit(); } catch { /* pane hidden */ } }).observe($('#p-console'));
-let buf = '', raf = 0;
-const out = (s) => { buf += s; raf ||= requestAnimationFrame(() => { term.write(buf); buf = ''; raf = 0; }); };
+new ResizeObserver(() => { try { fit.fit(); term.refresh(0, term.rows - 1); } catch { /* pane hidden */ } }).observe($('#p-console')); // refresh: xterm can stay blank after its pane was display:none
+const out = (s) => { $('#con-empty').hidden = true; buf += s; raf ||= requestAnimationFrame(() => { term.write(buf); buf = ''; raf = 0; }); };
 $('#clear').onclick = () => { resetTerm(); $('#con-empty').hidden = false; };
 $('#copy').onclick = guard(async () => {
   let text = term.getSelection();
@@ -498,11 +499,11 @@ for (const t of ['dragover', 'drop']) addEventListener(t, (e) => { // a file dra
 $('#new-file').onclick = create(false); $('#new-dir').onclick = create(true); $('#refresh').onclick = () => loadTree(); $('#collapse').onclick = collapseAll;
 
 // ---- results viewer (frontend/results.js) ----
-results = mount($('#results-body'), { token: TOKEN, C, ic, menu, toast, runsel: $('#runsel'), colsBtn: $('#cols') });
-results.refreshRuns();
+results = mount($('#results-body'), { token: TOKEN, C, ic, menu, toast, ask, runsel: $('#runsel'), colsBtn: $('#cols'), moreBtn: $('#rmore') });
+results.restore().catch(() => {}); // reload: show the newest run again
 // ---- run / stop over WebSocket ----
 const LABEL = { idle: 'Idle', running: 'Running', ok: 'Finished', fail: 'Failed', stopped: 'Stopped', offline: 'Disconnected' };
-let ws, running = false, started = false, t0 = 0, timer = 0;
+let ws, running = false, started = false, t0 = 0, timer = 0, wasDown = false;
 function ui(state, text) {
   running = state === 'running';
   $('#run').disabled = running || state === 'offline'; $('#stop').disabled = !running;
@@ -512,14 +513,14 @@ function ui(state, text) {
 const conn = (s, text) => { $('#st-conn').dataset.s = s; $('#st-conn').lastChild.textContent = text; };
 function connect() {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?token=${TOKEN}`);
-  ws.onopen = () => { conn('ok', 'Connected'); if (!running) ui('idle'); };
+  ws.onopen = () => { conn('ok', 'Connected'); if (!running) ui('idle'); if (wasDown) { wasDown = false; results.restore().catch(() => {}); } }; // reconnect: rebuild Output from the run store
   ws.onmessage = (e) => onMsg(JSON.parse(e.data));
-  ws.onclose = () => { clearInterval(timer); conn('offline', 'Disconnected'); ui('offline'); setTimeout(connect, 1000); };
+  ws.onclose = () => { clearInterval(timer); wasDown = true; conn('offline', 'Disconnected'); ui('offline'); setTimeout(connect, 1000); };
 }
 function onMsg(m) {
   if (m.type === 'started') {
     if (off.has('bottom')) { showPane(btabs[0]); togglePanel('bottom', false); } // a run always reveals its console
-    started = true; results.runStarted(m.run); t0 = performance.now(); resetTerm(); $('#con-empty').hidden = true; out(`\x1b[2m$ python ${m.path}\x1b[0m\r\n`);
+    started = true; results.runStarted(m.run, m.path); t0 = performance.now(); resetTerm(); $('#con-empty').hidden = true; out(`\x1b[2m$ python ${m.path}\x1b[0m\r\n`);
     timer = setInterval(() => ui('running', `Running ${((performance.now() - t0) / 1000).toFixed(1)}s`), 100); ui('running', 'Running 0.0s');
   } else if (m.type === 'result') {
     results.add(m.item);
@@ -528,7 +529,7 @@ function onMsg(m) {
   } else if (m.type === 'output') {
     out(m.stream === 'stderr' ? `\x1b[91m${m.data}\x1b[0m` : m.data);
   } else if (m.type === 'exit') {
-    clearInterval(timer);
+    clearInterval(timer); $('#con-empty').hidden = true;
     const word = m.stopped ? 'Stopped' : m.code === 0 ? 'Finished' : `Failed (exit ${m.code})`;
     out(`\r\n\x1b[2m[${m.stopped ? 'stopped' : 'exit ' + m.code} after ${m.seconds}s]\x1b[0m\r\n`);
     ui(m.stopped ? 'stopped' : m.code === 0 ? 'ok' : 'fail', `${word} in ${m.seconds}s`); results.runEnded();
