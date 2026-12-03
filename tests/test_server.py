@@ -114,9 +114,9 @@ def test_body_too_large(client):
 
 def test_ws_rejects_bad_token_and_runs_script(client):
     with pytest.raises(Exception):
-        with client.websocket_connect("/ws?token=bad"):
+        with client.websocket_connect("/ws?token=bad", headers={"host": f"127.0.0.1:{PORT}"}):
             pass
-    with client.websocket_connect(f"/ws?token={TOKEN}") as ws:
+    with client.websocket_connect(f"/ws?token={TOKEN}", headers={"host": f"127.0.0.1:{PORT}"}) as ws:
         ws.send_json({"type": "run", "path": "ok.py"})
         msgs = []
         while not msgs or msgs[-1]["type"] != "exit":
