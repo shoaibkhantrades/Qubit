@@ -2,7 +2,7 @@
 import sys
 import time
 
-LOOP_SECONDS = 30
+LOOP_SECONDS = 100
 
 print("Hello from Qubit")
 print(f"Python {sys.version.split()[0]}")
