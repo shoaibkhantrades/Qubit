@@ -21,13 +21,15 @@
     <div class="brand wm"><b>Q</b>ubit</div>
     <span id="crumb"></span>
     <span class="sp"></span>
+    <span class="acts lay" role="group" aria-label="Layout"><button id="lay-explorer" class="ib" aria-pressed="true" aria-label="Explorer" title="Hide Explorer (Mod+B)"><i data-i="layout-left"></i></button><button id="lay-bottom" class="ib" aria-pressed="true" aria-label="Panel" title="Hide panel (Mod+J)"><i data-i="layout-bottom"></i></button><button id="lay-results" class="ib" aria-pressed="true" aria-label="Output" title="Hide Output (Mod+Alt+B)"><i data-i="layout-right"></i></button></span>
     <button id="theme" class="ib" aria-label="Switch theme"></button>
     <span id="runinfo" class="pill" data-s="idle" role="status"><i class="dot"></i><span id="runtxt">Idle</span></span>
   </header>
   <main id="main">
     <aside id="explorer" aria-label="Explorer">
-      <div class="bar"><span>Explorer</span><span class="acts"><button id="new-file" class="ib" title="New file (Alt+N)" aria-label="New file"><i data-i="file-plus"></i></button><button id="new-dir" class="ib" title="New folder (Alt+Shift+N)" aria-label="New folder"><i data-i="folder-plus"></i></button><button id="refresh" class="ib" title="Refresh explorer" aria-label="Refresh explorer"><i data-i="refresh"></i></button><button id="collapse" class="ib" title="Collapse all folders" aria-label="Collapse all folders"><i data-i="collapse"></i></button></span></div>
+      <div class="bar"><span>Explorer</span><span class="acts"><button id="new-file" class="ib" title="New file (Alt+N)" aria-label="New file"><i data-i="file-plus"></i></button><button id="new-dir" class="ib" title="New folder (Alt+Shift+N)" aria-label="New folder"><i data-i="folder-plus"></i></button><button id="refresh" class="ib" title="Refresh explorer" aria-label="Refresh explorer"><i data-i="refresh"></i></button><button id="collapse" class="ib" title="Collapse all folders" aria-label="Collapse all folders"><i data-i="collapse"></i></button><button id="hide-explorer" class="ib" title="Hide Explorer (Mod+B)" aria-label="Hide Explorer"><i data-i="chev" class="rot180"></i></button></span></div>
       <div id="tree" role="tree" aria-multiselectable="true" tabindex="0" aria-label="Workspace files"></div>
+      <button class="rail" id="rail-explorer" title="Show Explorer (Mod+B)"><i data-i="folder"></i><span>Explorer</span></button>
     </aside>
     <div class="split v" role="separator" aria-orientation="vertical" aria-label="Resize explorer" tabindex="0" data-var="--explorer-w" data-axis="x" data-sign="1"></div>
     <section id="center">
@@ -43,6 +45,9 @@
             <dt>Run file</dt><dd><kbd data-k="Mod"></kbd><kbd>Enter</kbd></dd>
             <dt>Stop run</dt><dd><kbd data-k="Mod"></kbd><kbd>.</kbd></dd>
             <dt>Close tab</dt><dd><kbd data-k="Alt"></kbd><kbd>W</kbd></dd>
+            <dt>Toggle explorer</dt><dd><kbd data-k="Mod"></kbd><kbd>B</kbd></dd>
+            <dt>Toggle panel</dt><dd><kbd data-k="Mod"></kbd><kbd>J</kbd></dd>
+            <dt>Toggle output</dt><dd><kbd data-k="Mod"></kbd><kbd data-k="Alt"></kbd><kbd>B</kbd></dd>
           </dl>
         </div></div>
       </div>
@@ -50,7 +55,7 @@
       <div id="bottom">
         <div class="bar" id="btabs">
           <span role="tablist" aria-label="Panels"><button data-p="console" class="btab on" role="tab" aria-selected="true"><i data-i="terminal"></i>Console</button><button data-p="problems" class="btab" role="tab" aria-selected="false" tabindex="-1"><i data-i="alert"></i>Problems</button><button data-p="terminal" class="btab" role="tab" aria-selected="false" tabindex="-1"><i data-i="prompt"></i>Terminal</button></span>
-          <span class="acts" id="con-acts"><button id="copy" class="ib" title="Copy console output" aria-label="Copy console output"><i data-i="copy"></i></button><button id="clear" class="ib" title="Clear console" aria-label="Clear console"><i data-i="ban"></i></button></span>
+          <span class="acts"><span class="acts" id="con-acts"><button id="copy" class="ib" title="Copy console output" aria-label="Copy console output"><i data-i="copy"></i></button><button id="clear" class="ib" title="Clear console" aria-label="Clear console"><i data-i="ban"></i></button></span><button id="hide-bottom" class="ib" title="Hide panel (Mod+J)" aria-label="Toggle panel"><i data-i="chev" class="rot90"></i></button></span>
         </div>
         <div id="p-console" class="pane"><div id="con-empty" class="empty"><i data-i="terminal"></i><b>Console is empty</b><small>Run a .py file with <kbd data-k="Mod+Enter"></kbd></small></div></div>
         <div id="p-problems" class="pane" hidden><div class="empty"><i data-i="check"></i><b>No problems detected</b><small>Ruff diagnostics arrive in Phase 7</small></div></div>
@@ -59,11 +64,12 @@
     </section>
     <div class="split v" role="separator" aria-orientation="vertical" aria-label="Resize output" tabindex="0" data-var="--results-w" data-axis="x" data-sign="-1"></div>
     <aside id="results" aria-label="Output">
-      <div class="bar"><span>Output</span><span class="acts"><button id="popout" class="ib" disabled title="Pop-out window: coming in a later phase" aria-label="Pop out (coming later)"><i data-i="popout"></i></button><button id="full" class="ib" title="Fullscreen (Esc to exit)" aria-label="Toggle fullscreen" aria-pressed="false"><i data-i="expand"></i></button></span></div>
+      <div class="bar"><span>Output</span><span class="acts"><button id="popout" class="ib" disabled title="Pop-out window: coming in a later phase" aria-label="Pop out (coming later)"><i data-i="popout"></i></button><button id="full" class="ib" title="Fullscreen (Esc to exit)" aria-label="Toggle fullscreen" aria-pressed="false"><i data-i="expand"></i></button><button id="hide-results" class="ib" title="Hide Output (Mod+Alt+B)" aria-label="Hide Output"><i data-i="chev"></i></button></span></div>
       <div id="results-body"><div class="empty">
         <svg class="art" viewBox="0 0 160 96" aria-hidden="true"><path class="grid" d="M14 24h140M14 44h140M14 64h140"/><path class="ax" d="M14 6v78h140"/><rect class="bar" x="22" y="78" width="9" height="6" rx="1"/><rect class="bar" x="34" y="72" width="9" height="12" rx="1"/><rect class="bar" x="46" y="62" width="9" height="22" rx="1"/><rect class="bar" x="58" y="48" width="9" height="36" rx="1"/><rect class="bar" x="70" y="32" width="9" height="52" rx="1"/><rect class="bar" x="82" y="24" width="9" height="60" rx="1"/><rect class="bar" x="94" y="38" width="9" height="46" rx="1"/><rect class="bar" x="106" y="54" width="9" height="30" rx="1"/><rect class="bar" x="118" y="68" width="9" height="16" rx="1"/><rect class="bar" x="130" y="76" width="9" height="8" rx="1"/><path class="curve" d="M20 82C44 80 56 24 82 24s40 56 66 58"/><path class="mean" d="M82 10v74"/></svg>
         <b>Nothing to plot yet</b><small>Tables and charts from your scripts appear here</small>
       </div></div>
+      <button class="rail" id="rail-results" title="Show Output (Mod+Alt+B)"><i data-i="chart"></i><span>Output</span></button>
     </aside>
   </main>
   <footer id="status"><span id="st-conn" data-s="idle"><i class="dot"></i>Connecting</span><span id="st-py"></span><span class="sp"></span><span id="st-lang"></span><span id="st-pos"></span><span>UTF-8</span><span>LF</span><span id="st-run" data-s="idle">Idle</span></footer>

@@ -24,6 +24,10 @@ const ICONS = {
   terminal: '<rect x="1.8" y="3" width="12.4" height="10" rx="1.4"/><path d="M4.8 6.6 7 8.2 4.8 9.8M8.6 10.2h2.8"/>', prompt: '<path d="M3 4.5 7 8l-4 3.5M8.5 12h4.5"/>',
   refresh: '<path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3"/>', collapse: '<path d="M4 2.5l4 4 4-4M4 13.5l4-4 4 4"/>', cut: '<circle cx="4.5" cy="11.5" r="1.8"/><circle cx="11.5" cy="11.5" r="1.8"/><path d="M5.8 10.2 12 2.5M10.2 10.2 4 2.5"/>',
   paste: '<rect x="3" y="3" width="10" height="11" rx="1.4"/><path d="M6 3V2h4v1M6 7h4M6 10h4"/>', alert: '<circle cx="8" cy="8" r="5.8"/><path d="M8 4.8v3.6M8 10.9v.1"/>', check: '<circle cx="8" cy="8" r="5.8"/><path d="m5.4 8.2 1.8 1.8 3.4-3.6"/>',
+  'layout-left': '<rect x="2" y="3" width="12" height="10" rx="1.4"/><path d="M6 3v10"/><path class="fillp" d="M3.4 3H6v10H3.4C2.6 13 2 12.4 2 11.6V4.4C2 3.6 2.6 3 3.4 3z" fill="currentColor" fill-opacity=".4" stroke="none"/>',
+  'layout-bottom': '<rect x="2" y="3" width="12" height="10" rx="1.4"/><path d="M2 9.5h12"/><path class="fillp" d="M2 9.5h12v2.1c0 .8-.6 1.4-1.4 1.4H3.4C2.6 13 2 12.4 2 11.6z" fill="currentColor" fill-opacity=".4" stroke="none"/>',
+  'layout-right': '<rect x="2" y="3" width="12" height="10" rx="1.4"/><path d="M10 3v10"/><path class="fillp" d="M10 3h2.6c.8 0 1.4.6 1.4 1.4v7.2c0 .8-.6 1.4-1.4 1.4H10z" fill="currentColor" fill-opacity=".4" stroke="none"/>',
+  chart: '<path d="M2.5 13.5h11M4.5 11V8M8 11V4.5M11.5 11V6.5"/>',
 };
 const ic = (n, cls = '') => h('span', { className: 'ic ' + cls, innerHTML: `<svg viewBox="0 0 16 16" aria-hidden="true">${ICONS[n]}</svg>` });
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl', ALT = MOD === '⌘' ? '⌥' : 'Alt';
@@ -82,24 +86,49 @@ ctx.onkeydown = (e) => {
 addEventListener('pointerdown', (e) => { if (!ctx.contains(e.target)) closeMenu(); }, true);
 addEventListener('blur', () => closeMenu()); addEventListener('resize', () => closeMenu());
 
-// ---- layout: resizable panels, persisted in localStorage ----
-const LK = 'qubit.layout.v2', VARS = { '--explorer-w': '240px', '--results-w': '380px', '--bottom-h': '260px' };
-const stored = (() => { try { return JSON.parse(localStorage.getItem(LK)) || {}; } catch { return {}; } })();
+// ---- layout: resizable + collapsible panels (Explorer left, panel bottom, Output right), persisted in localStorage ----
+const LK = 'qubit.layout.v3', VARS = { '--explorer-w': '240px', '--results-w': '380px', '--bottom-h': '260px' };
+const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+const stored = read(LK) || read('qubit.layout.v2') || {}; // v2 held sizes only
+const PN = { explorer: { v: '--explorer-w', el: '#explorer', label: 'Explorer', key: 'Mod+B' }, bottom: { v: '--bottom-h', el: '#bottom', label: 'panel', key: 'Mod+J' }, results: { v: '--results-w', el: '#results', label: 'Output', key: 'Mod+Alt+B' } };
+const off = new Set((Array.isArray(stored.off) ? stored.off : []).filter((k) => PN[k])); // collapsed panels
 for (const [k, v] of Object.entries(VARS)) root.style.setProperty(k, /^\d+(\.\d+)?px$/.test(stored[k]) ? stored[k] : v);
-const saveLayout = () => { try { localStorage.setItem(LK, JSON.stringify(Object.fromEntries(Object.keys(VARS).map((k) => [k, root.style.getPropertyValue(k)])))); } catch { /* storage blocked */ } };
+const saveLayout = () => { try { localStorage.setItem(LK, JSON.stringify({ ...Object.fromEntries(Object.keys(VARS).map((k) => [k, root.style.getPropertyValue(k)])), off: [...off] })); } catch { /* storage blocked */ } };
 const px = (v) => parseFloat(getComputedStyle(root).getPropertyValue(v));
 function resize(s, size) { // keep the editor column >= 300px wide / 140px tall
-  const v = s.dataset.var, x = s.dataset.axis === 'x';
-  const max = x ? innerWidth - px(v === '--explorer-w' ? '--results-w' : '--explorer-w') - 302 : innerHeight - px('--top-h') - px('--status-h') - 34 - 141;
+  const v = s.dataset.var, x = s.dataset.axis === 'x', other = (k) => (off.has(k) ? px('--rail') : px(PN[k].v));
+  const max = x ? innerWidth - other(v === '--explorer-w' ? 'results' : 'explorer') - 302 : innerHeight - px('--top-h') - px('--status-h') - 34 - 141;
   root.style.setProperty(v, Math.max(v === '--bottom-h' ? 100 : 160, Math.min(max, size)) + 'px');
 }
+let animT = 0;
+function applyLayout(anim) { // `off` -> #app[data-off] (grid tracks), .off on panel + splitter, toggle buttons
+  const app = $('#app'); clearTimeout(animT);
+  if (anim) { app.classList.add('anim'); animT = setTimeout(() => app.classList.remove('anim'), 250); }
+  app.dataset.off = [...off].join(' ');
+  for (const [k, p] of Object.entries(PN)) {
+    const hid = off.has(k), sp = document.querySelector(`.split[data-var="${p.v}"]`), b = $('#lay-' + k);
+    $(p.el).classList.toggle('off', hid); sp.classList.toggle('off', hid); sp.tabIndex = hid ? -1 : 0; sp.setAttribute('aria-hidden', hid);
+    b.setAttribute('aria-pressed', !hid); b.title = keys(`${hid ? 'Show' : 'Hide'} ${p.label} (${p.key})`);
+  }
+  $('#hide-bottom').title = $('#lay-bottom').title;
+  saveLayout();
+}
+function togglePanel(k, hide = !off.has(k)) {
+  if (hide === off.has(k)) return;
+  const had = $(PN[k].el).contains(document.activeElement);
+  if (k === 'results' && hide && $('#results').classList.contains('full')) $('#full').click(); // leave fullscreen first
+  hide ? off.add(k) : off.delete(k); applyLayout(true);
+  if (hide && had) editor.focus(); else if (!hide && k === 'explorer') $('#tree').focus();
+}
+for (const k of Object.keys(PN)) { $('#lay-' + k).onclick = () => togglePanel(k); $('#hide-' + k).onclick = () => togglePanel(k); const r = $('#rail-' + k); if (r) r.onclick = () => togglePanel(k, false); }
 for (const s of document.querySelectorAll('.split')) {
-  const v = s.dataset.var, ax = s.dataset.axis === 'x' ? 'clientX' : 'clientY', sign = +s.dataset.sign;
+  const v = s.dataset.var, ax = s.dataset.axis === 'x' ? 'clientX' : 'clientY', sign = +s.dataset.sign, key = Object.keys(PN).find((k) => PN[k].v === v), min = v === '--bottom-h' ? 100 : 160;
+  const end = () => { s.onpointermove = s.onpointerup = null; s.classList.remove('drag'); document.body.classList.remove('dragging'); saveLayout(); };
   s.onpointerdown = (e) => {
     const start = e[ax], size = px(v);
     s.setPointerCapture(e.pointerId); s.classList.add('drag'); document.body.classList.add('dragging');
-    s.onpointermove = (ev) => resize(s, size + sign * (ev[ax] - start));
-    s.onpointerup = () => { s.onpointermove = s.onpointerup = null; s.classList.remove('drag'); document.body.classList.remove('dragging'); saveLayout(); };
+    s.onpointermove = (ev) => { const raw = size + sign * (ev[ax] - start); if (raw < min - 50) { root.style.setProperty(v, size + 'px'); end(); togglePanel(key, true); } else resize(s, raw); }; // dragged past the minimum: snap shut, remembering the size from before the drag (like VS Code)
+    s.onpointerup = end;
   };
   s.ondblclick = () => { root.style.setProperty(v, VARS[v]); saveLayout(); };
   s.onkeydown = (e) => { // arrow keys resize toward the arrow's direction
@@ -108,7 +137,7 @@ for (const s of document.querySelectorAll('.split')) {
   };
 }
 const clampAll = () => document.querySelectorAll('.split').forEach((s) => resize(s, px(s.dataset.var)));
-clampAll(); addEventListener('resize', clampAll); // stored/dragged sizes never squeeze the editor below its minimum
+clampAll(); applyLayout(false); addEventListener('resize', clampAll); // stored/dragged sizes never squeeze the editor below its minimum
 $('#full').onclick = () => {
   const f = $('#results').classList.toggle('full'), b = $('#full');
   b.replaceChildren(ic(f ? 'shrink' : 'expand')); b.title = f ? 'Exit fullscreen (Esc)' : 'Fullscreen (Esc to exit)'; b.setAttribute('aria-pressed', f);
@@ -141,7 +170,7 @@ function showPane(b) {
   for (const t of btabs) { const on = t === b; t.classList.toggle('on', on); t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; $('#p-' + t.dataset.p).hidden = !on; }
   $('#con-acts').hidden = b.dataset.p !== 'console';
 }
-btabs.forEach((b) => { b.onclick = () => showPane(b); });
+btabs.forEach((b) => { b.onclick = () => { showPane(b); togglePanel('bottom', false); }; }); // clicking a tab of the minimised panel opens it
 $('#btabs').onkeydown = (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key], i = btabs.indexOf(document.activeElement); if (d && i >= 0) { const b = btabs[(i + d + btabs.length) % btabs.length]; b.focus(); showPane(b); } };
 
 // ---- Monaco: theme built from the same tokens ----
@@ -176,6 +205,7 @@ addEventListener('keydown', (e) => { // global shortcuts: capture phase, so Mona
   const mod = e.ctrlKey || e.metaKey, alt = e.altKey && !mod, k = e.key.toLowerCase();
   const is = (code, ch) => e.code === code || k === ch; // e.code is layout-independent; e.key fallback covers odd layouts
   const act = mod && k === 's' ? saveActive : mod && e.key === 'Enter' ? runCurrent : mod && e.key === '.' ? stopRun
+    : mod && !e.shiftKey && !e.altKey && is('KeyB', 'b') ? () => togglePanel('explorer') : mod && !e.shiftKey && !e.altKey && is('KeyJ', 'j') ? () => togglePanel('bottom') : mod && !e.shiftKey && e.altKey && is('KeyB', 'b') ? () => togglePanel('results')
     : alt && is('KeyN', 'n') ? create(e.shiftKey) : alt && is('KeyW', 'w') ? () => closeTab(active) : null;
   if (act) { e.preventDefault(); e.stopPropagation(); act(); }
 }, true);
@@ -482,6 +512,7 @@ function connect() {
 }
 function onMsg(m) {
   if (m.type === 'started') {
+    if (off.has('bottom')) { showPane(btabs[0]); togglePanel('bottom', false); } // a run always reveals its console
     started = true; t0 = performance.now(); resetTerm(); $('#con-empty').hidden = true; out(`\x1b[2m$ python ${m.path}\x1b[0m\r\n`);
     timer = setInterval(() => ui('running', `Running ${((performance.now() - t0) / 1000).toFixed(1)}s`), 100); ui('running', 'Running 0.0s');
   } else if (m.type === 'output') {

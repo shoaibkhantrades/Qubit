@@ -25,7 +25,7 @@
   --head:"Space Grotesk",Montserrat,system-ui,sans-serif;
   --ui:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   --mono:"JetBrains Mono",ui-monospace,"Cascadia Code",Menlo,Consolas,"DejaVu Sans Mono",monospace;
-  --r1:3px;--r2:6px;--top-h:46px;--status-h:24px;--explorer-w:240px;--results-w:380px;--bottom-h:260px;color-scheme:dark}
+  --r1:3px;--r2:6px;--top-h:46px;--status-h:24px;--rail:32px;--explorer-w:240px;--results-w:380px;--bottom-h:260px;color-scheme:dark}
 :root[data-theme=light]{
   --panel:#F5F7FB;--bg:#FFFFFF;--ink:#F5F7FB;--raised:#FFFFFF;--hover:#EAEEF7;--line:#D9E0EE;--line2:#A9B4CA;
   --text:#0A0F1C;--dim:#4A5670;--accent:#0077A8;--accent-fg:#FFFFFF;--amber:#9A6200;--violet:#6A3DF0;--gain:#087F57;--loss:#D6202F;--sel:#0077A81c;
@@ -72,15 +72,25 @@ kbd{font:11px/1 var(--mono);padding:2px 5px;border:1px solid var(--line2);border
 [data-s=running] .dot{animation:pulse 1.2s ease-in-out infinite}
 
 /* panels */
-#main{display:grid;grid-template-columns:var(--explorer-w) 1px minmax(0,1fr) 1px var(--results-w);min-height:0}
+#main{--ew:var(--explorer-w);--rw:var(--results-w);display:grid;grid-template-columns:var(--ew) 1px minmax(0,1fr) 1px var(--rw);min-height:0}
 #explorer,#results{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--panel)}
-#center{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:34px minmax(0,1fr) 1px var(--bottom-h);min-width:0;min-height:0}
+#center{--bh:var(--bottom-h);display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:34px minmax(0,1fr) 1px var(--bh);min-width:0;min-height:0}
 .bar{display:flex;align-items:center;justify-content:space-between;height:32px;padding:0 6px 0 12px;flex:none;border-bottom:1px solid var(--line);font-size:11px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
 .acts{display:flex;gap:2px}
 .split{position:relative;z-index:5;background:var(--line);transition:background .12s,box-shadow .12s}
 .split::after{content:"";position:absolute}.split.v{cursor:col-resize}.split.v::after{inset:0 -3px}.split.h{cursor:row-resize}.split.h::after{inset:-3px 0}
 .split:hover,.split.drag,.split:focus-visible{background:var(--accent);box-shadow:0 0 0 1px var(--accent);outline:0}
 body.dragging{user-select:none}
+/* collapsible panels: #app[data-off] lists the collapsed ones; Explorer/Output shrink to a --rail strip, the bottom panel to its tab bar. Animation only when .anim is set by a toggle */
+#app[data-off~=explorer] #main{--ew:var(--rail)}#app[data-off~=results] #main{--rw:var(--rail)}#app[data-off~=bottom] #center{--bh:32px}
+#app.anim #main{transition:grid-template-columns .18s ease}#app.anim #center{transition:grid-template-rows .18s ease}
+.split.off{pointer-events:none;background:var(--line);box-shadow:none}
+.rail{display:none;flex:1;flex-direction:column;align-items:center;gap:10px;width:100%;padding:10px 0;color:var(--dim)}.rail:hover{background:var(--hover);color:var(--text)}
+.rail span:last-child{writing-mode:vertical-rl;font-size:11px;font-weight:500;letter-spacing:.08em;text-transform:uppercase}
+#explorer.off>.rail,#results.off>.rail{display:flex}#explorer.off>:not(.rail),#results.off>:not(.rail){display:none}
+#bottom.off>.pane{display:none}#bottom.off #btabs{border-bottom:0}#bottom.off #hide-bottom .ic{transform:rotate(-90deg)}
+.rot90{transform:rotate(90deg)}.rot180{transform:rotate(180deg)}
+.lay{margin-right:6px}.lay .ib[aria-pressed=true]{color:var(--text)}.lay .ib[aria-pressed=false] .fillp{display:none}
 .empty{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:6px;padding:16px;text-align:center;color:var(--dim);pointer-events:none}
 .empty .ic svg{width:28px;height:28px;opacity:.7}.empty b{color:var(--text);font-weight:500;font-size:13px}.empty small{font-size:12px;max-width:240px}
 .art{width:168px;margin-bottom:10px;fill:none;stroke-width:1.5;stroke-linecap:round}
