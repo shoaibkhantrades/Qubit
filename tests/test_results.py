@@ -136,7 +136,7 @@ def test_integration_demo_over_websocket(tmp_path):
     c, ws, H = client_for(tmp_path)
     shutil.copy(ROOT / "workspace" / "examples" / "results_demo.py", ws / "examples" / "results_demo.py")
     msgs = []
-    with c.websocket_connect("/ws?token=tok") as s:
+    with c.websocket_connect("ws://127.0.0.1:8765/ws?token=tok") as s:
         s.send_json({"type": "run", "path": "examples/results_demo.py"})
         while not msgs or msgs[-1]["type"] != "exit":
             msgs.append(s.receive_json())
