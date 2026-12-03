@@ -1,6 +1,6 @@
 """Qubit local server: FastAPI + WebSocket. Loopback only; Host/Origin checked; token required."""
 import asyncio, mimetypes, os, secrets, shutil, signal, socket, subprocess, sys, webbrowser
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
 import uvicorn
@@ -36,6 +36,15 @@ class RenameBody(BaseModel):  # also used by /api/copy
 
 class PathBody(BaseModel):
     path: str
+
+
+@contextmanager
+def fs_errors(action: str):
+    """OS failures (permission denied, file in use on Windows, a file where a folder is expected) become a readable 400, not a bare 500."""
+    try:
+        yield
+    except OSError as e:
+        raise HTTPException(400, f"Cannot {action}: {e.strerror or e}")
 
 
 def reveal(p: Path) -> None:
@@ -96,8 +105,13 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
 
     def walk(d: Path, base: str = "") -> list:
         out = []
-        for e in sorted(os.scandir(d), key=lambda e: (not e.is_dir(follow_symlinks=False), e.name.lower())):
-            if e.name.startswith(".") or e.name == "__pycache__" or e.is_symlink() or e.is_junction():
+        try:
+            with os.scandir(d) as it:
+                entries = sorted(it, key=lambda e: (not e.is_dir(follow_symlinks=False), e.name.lower()))
+        except OSError:  # unreadable folder: show it empty instead of failing the whole tree
+            return out
+        for e in entries:
+            if e.name.startswith(".") or e.name == "__pycache__" or e.name.endswith(".qubit-tmp") or e.is_symlink() or e.is_junction():
                 continue
             rel = base + e.name
             node = {"name": e.name, "path": rel, "dir": e.is_dir()}
@@ -138,10 +152,11 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
         p = P(b.path)
         if p == workspace or p.is_dir():
             raise HTTPException(400, "not a file path")
-        p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name(p.name + ".qubit-tmp")
-        tmp.write_bytes(b.content.replace("\r\n", "\n").encode("utf-8"))  # workspace files are always LF
-        os.replace(tmp, p)
+        with fs_errors("save"):
+            p.parent.mkdir(parents=True, exist_ok=True)
+            tmp = p.with_name(p.name + ".qubit-tmp")
+            tmp.write_bytes(b.content.replace("\r\n", "\n").encode("utf-8"))  # workspace files are always LF
+            os.replace(tmp, p)
         return {"ok": True}
 
     @app.post("/api/create")
@@ -149,11 +164,12 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
         p = P(b.path)
         if p == workspace or p.exists():
             raise HTTPException(409, "already exists")
-        if b.dir:
-            p.mkdir(parents=True)
-        else:
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.touch()
+        with fs_errors("create"):
+            if b.dir:
+                p.mkdir(parents=True)
+            else:
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.touch()
         return {"ok": True}
 
     @app.post("/api/rename")
@@ -165,8 +181,9 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
             raise HTTPException(409, "destination exists")
         if s in d.parents:
             raise HTTPException(400, "cannot move a folder into itself")
-        d.parent.mkdir(parents=True, exist_ok=True)
-        s.rename(d)
+        with fs_errors("move"):
+            d.parent.mkdir(parents=True, exist_ok=True)
+            s.rename(d)
         return {"ok": True}
 
     @app.post("/api/copy")
@@ -178,8 +195,9 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
             raise HTTPException(409, "destination exists")
         if s == d or s in d.parents:
             raise HTTPException(400, "cannot copy a folder into itself")
-        d.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(s, d, symlinks=False, ignore=shutil.ignore_patterns("__pycache__", "*.qubit-tmp")) if s.is_dir() else shutil.copy2(s, d)
+        with fs_errors("copy"):
+            d.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(s, d, symlinks=False, ignore=shutil.ignore_patterns("__pycache__", "*.qubit-tmp")) if s.is_dir() else shutil.copy2(s, d)
         return {"ok": True}
 
     @app.post("/api/reveal")
@@ -198,7 +216,8 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
         p = P(path)
         if p == workspace or not p.exists():
             raise HTTPException(404, "not found")
-        shutil.rmtree(p) if p.is_dir() else p.unlink()
+        with fs_errors("delete"):
+            shutil.rmtree(p) if p.is_dir() else p.unlink()
         return {"ok": True}
 
     @app.websocket("/ws")

@@ -259,7 +259,7 @@ const saveAll = async () => { for (const t of tabs.values()) await save(t); };
 addEventListener('beforeunload', (e) => { if ([...tabs.values()].some((t) => t.dirty)) e.preventDefault(); });
 
 // ---- explorer: tree with keyboard nav (single tab stop, aria-activedescendant) and context menu ----
-let editing = null, rendering = false; // inline edit state: {mode:'new'|'rename', dir, parent, node, value, range, fresh, busy}
+let editing = null, rendering = false, drag = null, hoverP = null, hoverT = 0; // drag = paths being dragged // inline edit state: {mode:'new'|'rename', dir, parent, node, value, range, fresh, busy}
 function inputEl() { // the in-tree name box; Enter commits, Esc cancels, blur commits (empty = cancel)
   const e = editing, inp = h('input', { className: 'rin', value: e.value, spellcheck: false, autocomplete: 'off', ariaLabel: e.mode === 'rename' ? 'New name' : e.dir ? 'New folder name' : 'New file name' });
   inp.oninput = () => { e.value = inp.value; };
@@ -281,9 +281,9 @@ const find = (p, list = nodes) => { for (const n of list) { if (n.path === p) re
 const kids = (dir) => (dir ? find(dir)?.children : nodes) || [];
 const roots = (ps) => ps.filter((p) => !ps.some((q) => q !== p && under(p, q))); // a folder and its children selected -> just the folder
 const has = (dir, name, used) => used?.has(name.toLowerCase()) || kids(dir).some((m) => m.name.toLowerCase() === name.toLowerCase());
-function uniqueName(dir, name, used) { // "a.py" -> "a copy.py" -> "a copy 2.py" (like VS Code)
+function uniqueName(dir, name, used, isDir) { // "a.py" -> "a copy.py" -> "a copy 2.py" (like VS Code)
   if (!has(dir, name, used)) return name;
-  const i = name.lastIndexOf('.'), stem = i > 0 ? name.slice(0, i) : name, x = i > 0 ? name.slice(i) : '';
+  const i = isDir ? -1 : name.lastIndexOf('.'), stem = i > 0 ? name.slice(0, i) : name, x = i > 0 ? name.slice(i) : '';
   for (let k = 1; ; k++) { const c = `${stem} copy${k > 1 ? ' ' + k : ''}${x}`; if (!has(dir, c, used)) return c; }
 }
 function draw(list, el, d, parent) {
@@ -309,12 +309,13 @@ function draw(list, el, d, parent) {
 function renderTree() {
   const t = $('#tree'); flat = []; rendering = true; // rendering: removing the focused input fires blur, which must not commit
   t.replaceChildren(); draw(nodes, t, 0, '');
+  t.append(h('div', { className: 'tail', ariaHidden: 'true', textContent: 'Drop here to move to the workspace root' })); // blank strip: always a root drop target / click-to-deselect
   if (loaded && !nodes.length && !editing) t.append(h('div', { className: 'empty' }, ic('folder'), h('b', { textContent: 'Workspace is empty' }), h('small', { textContent: 'Right-click here or use + to create a file' })));
   const i = flat.findIndex((n) => n.path === sel.path), inp = t.querySelector('.rin');
   if (inp) {
     t.removeAttribute('aria-activedescendant'); inp.focus();
     if (editing.fresh) { inp.setSelectionRange(...editing.range); editing.fresh = false; inp.closest('.row').scrollIntoView({ block: 'nearest' }); } else inp.setSelectionRange(inp.value.length, inp.value.length);
-  } else if (i >= 0) { t.setAttribute('aria-activedescendant', 'row-' + i); $('#row-' + i).scrollIntoView({ block: 'nearest' }); } else t.removeAttribute('aria-activedescendant');
+  } else if (i >= 0) { t.setAttribute('aria-activedescendant', 'row-' + i); if (!drag) $('#row-' + i).scrollIntoView({ block: 'nearest' }); } else t.removeAttribute('aria-activedescendant');
   rendering = false;
   const x = JSON.stringify([...expanded]); if (x !== savedX) { savedX = x; try { localStorage.setItem('qubit.expanded', x); } catch { /* storage blocked */ } }
 }
@@ -373,26 +374,27 @@ const remove = guard(async (paths) => {
 });
 // move (cut/drag) or copy (copy/duplicate/Ctrl-drag) items into folder `dest`; name clashes: copy -> "x copy.py", move -> refused, nothing is overwritten
 const transfer = guard(async (paths, dest, copy) => {
-  const items = roots(paths).map((p) => find(p)).filter(Boolean), made = [], fails = [], used = new Set();
+  const items = roots(paths).map((p) => find(p)).filter(Boolean), made = [], done = [], fails = [], used = new Set();
   for (const n of items) {
     try {
       if (n.dir && under(dest, n.path)) throw new Error(`Cannot ${copy ? 'copy' : 'move'} ${n.name} into itself`);
-      if (!copy && dirname(n.path) === dest) continue;
+      if (!copy && dirname(n.path) === dest) { done.push(n.path); continue; }
       if (!copy && has(dest, n.name, used)) throw new Error(`${n.name} already exists in ${dest || 'the workspace'}`);
-      const name = copy ? uniqueName(dest, n.name, used) : n.name, dst = join(dest, name);
+      const name = copy ? uniqueName(dest, n.name, used, n.dir) : n.name, dst = join(dest, name);
       await api(copy ? '/api/copy' : '/api/rename', 'POST', { src: n.path, dst });
-      used.add(name.toLowerCase()); made.push(dst);
+      used.add(name.toLowerCase()); made.push(dst); done.push(n.path);
       if (!copy) retarget(n.path, dst);
     } catch (e) { fails.push(e.message); }
   }
   if (made.length) { if (dest) expanded.add(dest); await loadTree(); setSel(made[made.length - 1], !!find(made[made.length - 1])?.dir); picked = new Set(made); renderTree(); }
   if (fails.length) toast(fails[0] + (fails.length > 1 ? ` (+${fails.length - 1} more)` : ''));
+  return done;
 });
 const setClip = (mode) => { if (!picked.size) return; clip = { mode, paths: roots(targets()) }; renderTree(); toast(`${clip.paths.length > 1 ? clip.paths.length + ' items' : clip.paths[0].split('/').pop()} ${mode === 'cut' ? 'cut' : 'copied'}`, 'info'); };
 const paste = guard(async (dest = parentDir()) => {
   if (!clip) return toast('Nothing to paste', 'info');
-  const { mode, paths } = clip; if (mode === 'cut') clip = null;
-  await transfer(paths, dest, mode === 'copy');
+  const { mode, paths } = clip, done = await transfer(paths, dest, mode === 'copy');
+  if (mode === 'cut') { const left = paths.filter((p) => !done?.includes(p)); clip = left.length ? { mode, paths: left } : null; renderTree(); } // failed items stay cut
 });
 const reveal = guard((p) => api('/api/reveal', 'POST', { path: p }));
 const copyPath = (p) => navigator.clipboard.writeText(p).then(() => toast('Path copied', 'ok'), () => toast('Copy failed'));
@@ -408,6 +410,7 @@ const nodeMenu = (n, x, y) => {
 const rootMenu = (x, y) => menu(x, y, [...NEW, ...PASTE(''), null, ['folder', 'Reveal workspace in File Explorer', '', () => reveal('')], ['refresh', 'Refresh', '', () => loadTree()], ['collapse', 'Collapse all', '', collapseAll]]);
 function collapseAll() { expanded.clear(); renderTree(); }
 const tree = $('#tree');
+tree.onclick = (e) => { if (!e.target.closest('.row')) { setSel('', true); renderTree(); } };
 tree.oncontextmenu = (e) => { e.preventDefault(); setSel('', true); renderTree(); rootMenu(e.clientX, e.clientY); };
 let ta = '', taT = 0; // type-ahead: typing letters jumps to the next matching name
 tree.onkeydown = (e) => {
@@ -431,28 +434,34 @@ tree.onkeydown = (e) => {
   } else used = false;
   if (used) e.preventDefault();
 };
-// drag & drop inside the tree: move (copy with Ctrl/Alt); hover a closed folder to open it; drop on empty space = workspace root
-const MIME = 'application/x-qubit-paths';
-let drag = null, hoverP = null, hoverT = 0;
+// drag & drop: move (copy with Ctrl/Alt); hover a closed folder to open it; drop on blank space or the Explorer header = workspace root; Esc cancels
+const MIME = 'application/x-qubit-paths', ex = $('#explorer');
 const rowNode = (el) => { const r = el?.closest?.('.row'); return r?.id ? flat[+r.id.slice(4)] : null; };
 const dropDir = (n) => (n ? (n.dir ? n.path : dirname(n.path)) : '');
 const clearDrop = () => { clearTimeout(hoverT); hoverP = null; tree.classList.remove('drop'); tree.querySelector('.row.drop')?.classList.remove('drop'); };
+const endDrag = () => { clearDrop(); drag = null; tree.classList.remove('dnd'); };
 function showDrop(dest) { tree.classList.remove('drop'); tree.querySelector('.row.drop')?.classList.remove('drop'); if (!dest) tree.classList.add('drop'); else $('#row-' + flat.findIndex((m) => m.path === dest))?.classList.add('drop'); }
 tree.ondragstart = (e) => {
   const n = rowNode(e.target); if (!n || editing) return e.preventDefault();
   if (!picked.has(n.path)) { setSel(n.path, n.dir); for (const r of tree.querySelectorAll('.row')) r.classList.toggle('sel', r === e.target.closest('.row')); } // no re-render: it would cancel the drag
   drag = roots(targets()); e.dataTransfer.setData(MIME, JSON.stringify(drag)); e.dataTransfer.effectAllowed = 'copyMove';
+  tree.classList.toggle('dnd', drag.some(dirname)); // nested items: show the "move to root" hint in the blank strip
+  if (drag.length > 1) { const g = h('div', { className: 'dragimg', textContent: drag.length + ' items' }); document.body.append(g); e.dataTransfer.setDragImage(g, 12, 12); setTimeout(() => g.remove()); }
 };
-tree.ondragover = (e) => {
+ex.ondragover = (e) => {
   if (!drag || !e.dataTransfer.types.includes(MIME)) return;
   const n = rowNode(e.target), dest = dropDir(n), copy = e.ctrlKey || e.altKey;
   if (drag.some((p) => (find(p)?.dir && under(dest, p)) || (!copy && dirname(p) === dest))) { e.dataTransfer.dropEffect = 'none'; clearDrop(); return; }
   e.preventDefault(); e.dataTransfer.dropEffect = copy ? 'copy' : 'move'; showDrop(dest);
   if (hoverP !== dest) { hoverP = dest; clearTimeout(hoverT); if (n?.dir && !expanded.has(n.path)) hoverT = setTimeout(() => { expanded.add(n.path); renderTree(); showDrop(dest); }, 700); }
 };
-tree.ondragleave = (e) => { if (!tree.contains(e.relatedTarget)) clearDrop(); };
-tree.ondrop = (e) => { if (!drag) return; e.preventDefault(); const ps = drag, dest = dropDir(rowNode(e.target)); clearDrop(); drag = null; transfer(ps, dest, e.ctrlKey || e.altKey); };
-tree.ondragend = () => { clearDrop(); drag = null; };
+ex.ondragleave = (e) => { if (!ex.contains(e.relatedTarget)) clearDrop(); };
+ex.ondrop = (e) => { if (!drag) return; e.preventDefault(); const ps = drag, dest = dropDir(rowNode(e.target)); endDrag(); transfer(ps, dest, e.ctrlKey || e.altKey); };
+tree.ondragend = endDrag;
+for (const t of ['dragover', 'drop']) addEventListener(t, (e) => { // a file dragged in from the OS must never navigate the page away (it would lose the editor state)
+  if (!e.dataTransfer?.types.includes('Files')) return; e.preventDefault();
+  if (t === 'drop') toast('Dropping files from the OS is not supported. Copy them into the workspace folder, then press Refresh.', 'info');
+});
 $('#new-file').onclick = create(false); $('#new-dir').onclick = create(true); $('#refresh').onclick = () => loadTree(); $('#collapse').onclick = collapseAll;
 
 // ---- run / stop over WebSocket ----

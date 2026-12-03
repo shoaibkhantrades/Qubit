@@ -17,7 +17,9 @@ def client(tmp_path):
     (fe / "index.html").write_text('<meta name="qubit-token" content="__TOKEN__">', encoding="utf-8")
     (ws / "ok.py").write_text("print('from ws')\n", encoding="utf-8")
     app = create_app(ws, TOKEN, PORT, vendor=tmp_path / "vendor", frontend=fe)
-    return TestClient(app, base_url=f"http://127.0.0.1:{PORT}")
+    c = TestClient(app, base_url=f"http://127.0.0.1:{PORT}")
+    c.ws = ws  # tests may seed files directly
+    return c
 
 
 def test_health_is_public(client):
@@ -62,6 +64,23 @@ def test_rename_move_and_into_itself(client):
     assert client.post("/api/rename", headers=H, json={"src": "ok.py", "dst": "a/b/ok.py"}).status_code == 200
     assert client.post("/api/rename", headers=H, json={"src": "a", "dst": "a/b/a"}).status_code == 400
     assert client.get("/api/file", headers=H, params={"path": "a/b/ok.py"}).status_code == 200
+
+
+def test_move_nested_folder_out_and_os_errors(client):
+    client.put("/api/file", headers=H, json={"path": "a/b/x.py", "content": "1"})
+    assert client.post("/api/rename", headers=H, json={"src": "a/b", "dst": "b"}).status_code == 200  # nested folder -> workspace root
+    assert client.get("/api/file", headers=H, params={"path": "b/x.py"}).status_code == 200
+    assert client.get("/api/file", headers=H, params={"path": "a/b/x.py"}).status_code == 404
+    client.post("/api/create", headers=H, json={"path": "n.py"})
+    r = client.post("/api/rename", headers=H, json={"src": "n.py", "dst": "ok.py/x.py"})  # parent is a file: readable 400, not a 500
+    assert r.status_code == 400 and "Cannot move" in r.json()["detail"]
+    assert client.post("/api/create", headers=H, json={"path": "ok.py/y.py"}).status_code == 400
+
+
+def test_tree_hides_temp_files(client):
+    (client.ws / "stale.py.qubit-tmp").write_text("x")
+    names = [n["name"] for n in client.get("/api/tree", headers=H).json()]
+    assert "ok.py" in names and not any(n.endswith(".qubit-tmp") for n in names)
 
 
 def test_copy_file_and_folder(client):
