@@ -26,23 +26,26 @@
   </header>
   <main id="main">
     <aside id="explorer" aria-label="Explorer">
-      <div class="bar"><span>Explorer</span><span class="acts"><button id="new-file" class="ib" title="New file" aria-label="New file"><i data-i="file-plus"></i></button><button id="new-dir" class="ib" title="New folder" aria-label="New folder"><i data-i="folder-plus"></i></button></span></div>
+      <div class="bar"><span>Explorer</span><span class="acts"><button id="new-file" class="ib" title="New file (Alt+N)" aria-label="New file"><i data-i="file-plus"></i></button><button id="new-dir" class="ib" title="New folder (Alt+Shift+N)" aria-label="New folder"><i data-i="folder-plus"></i></button></span></div>
       <div id="tree" role="tree" tabindex="0" aria-label="Workspace files"></div>
     </aside>
     <div class="split v" role="separator" aria-orientation="vertical" aria-label="Resize explorer" tabindex="0" data-var="--explorer-w" data-axis="x" data-sign="1"></div>
     <section id="center">
-      <div id="tabrow"><div id="tabs" role="tablist" aria-label="Open files"></div><span class="seg"><button id="run" class="btn primary" title="Run current file (Mod+Enter)"><i data-i="play"></i>Run</button><button id="stop" class="btn stop sq" title="Stop the running script" aria-label="Stop" disabled><i data-i="stop"></i></button></span></div>
+      <div id="tabrow"><div id="tabs" role="tablist" aria-label="Open files"></div><span class="seg"><button id="run" class="btn primary" title="Run current file (Mod+Enter)"><i data-i="play"></i>Run</button><button id="stop" class="btn stop sq" title="Stop the running script (Mod+.)" aria-label="Stop" disabled><i data-i="stop"></i></button></span></div>
       <div id="editor-wrap">
         <div id="editor"></div>
         <div id="empty"><div class="welcome">
           <div class="wm big" aria-hidden="true"><b>Q</b>ubit</div>
           <p>Open a file from the explorer to begin.</p>
           <dl class="keys">
+            <dt>New file</dt><dd><kbd data-k="Alt"></kbd><kbd>N</kbd></dd>
+            <dt>New folder</dt><dd><kbd data-k="Alt"></kbd><kbd data-k="Shift"></kbd><kbd>N</kbd></dd>
             <dt>Run file</dt><dd><kbd data-k="Mod"></kbd><kbd>Enter</kbd></dd>
+            <dt>Stop run</dt><dd><kbd data-k="Mod"></kbd><kbd>.</kbd></dd>
             <dt>Save</dt><dd><kbd data-k="Mod"></kbd><kbd>S</kbd></dd>
+            <dt>Close tab</dt><dd><kbd data-k="Alt"></kbd><kbd>W</kbd></dd>
             <dt>Rename</dt><dd><kbd>F2</kbd></dd>
             <dt>Delete</dt><dd><kbd>Del</kbd></dd>
-            <dt>Exit fullscreen</dt><dd><kbd>Esc</kbd></dd>
           </dl>
         </div></div>
       </div>

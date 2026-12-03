@@ -25,10 +25,11 @@ const ICONS = {
   alert: '<circle cx="8" cy="8" r="5.8"/><path d="M8 4.8v3.6M8 10.9v.1"/>', check: '<circle cx="8" cy="8" r="5.8"/><path d="m5.4 8.2 1.8 1.8 3.4-3.6"/>',
 };
 const ic = (n, cls = '') => h('span', { className: 'ic ' + cls, innerHTML: `<svg viewBox="0 0 16 16" aria-hidden="true">${ICONS[n]}</svg>` });
-const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
+const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl', ALT = MOD === '⌘' ? '⌥' : 'Alt';
+const keys = (t) => t.replace('Mod', MOD).replace('Alt', ALT);
 for (const e of document.querySelectorAll('i[data-i]')) e.replaceWith(ic(e.dataset.i, e.className));
-for (const e of document.querySelectorAll('[data-k]')) e.textContent = e.dataset.k.replace('Mod', MOD);
-for (const e of document.querySelectorAll('[title*=Mod]')) e.title = e.title.replace('Mod', MOD);
+for (const e of document.querySelectorAll('[data-k]')) e.textContent = keys(e.dataset.k);
+for (const e of document.querySelectorAll('[title*=Mod],[title*=Alt]')) e.title = keys(e.title);
 
 async function api(url, method = 'GET', body) {
   const r = await fetch(url, { method, headers: { 'X-Qubit-Token': TOKEN, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body && JSON.stringify(body) });
@@ -167,9 +168,13 @@ const editor = monaco.editor.create($('#editor'), {
 editor.onDidChangeCursorPosition((e) => { $('#st-pos').textContent = `Ln ${e.position.lineNumber}, Col ${e.position.column}`; });
 editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveActive());
 editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => runCurrent());
-addEventListener('keydown', (e) => {
-  if (e.defaultPrevented || !(e.ctrlKey || e.metaKey)) return;
-  if (e.key === 's') { e.preventDefault(); saveActive(); } else if (e.key === 'Enter') { e.preventDefault(); runCurrent(); }
+editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Period, () => stopRun());
+addEventListener('keydown', (e) => { // global shortcuts (Alt-based ones avoid browser-reserved Ctrl+N/W)
+  if (e.defaultPrevented || dlg.open) return;
+  const mod = e.ctrlKey || e.metaKey, alt = e.altKey && !mod;
+  const act = mod && e.key === 's' ? saveActive : mod && e.key === 'Enter' ? runCurrent : mod && e.key === '.' ? stopRun
+    : alt && e.code === 'KeyN' ? () => create(e.shiftKey)() : alt && e.code === 'KeyW' ? () => closeTab(active) : null;
+  if (act) { e.preventDefault(); act(); }
 });
 
 // ---- theme: dark (primary) / light; tokens switch via <html data-theme>, then Monaco + xterm are rebuilt from them ----
@@ -296,7 +301,7 @@ const remove = guard(async (n) => {
   if (under(sel.path, n.path)) sel = { path: dirname(n.path), dir: true };
   await loadTree();
 });
-const NEW = [['file-plus', 'New file', '', () => create(false)()], ['folder-plus', 'New folder', '', () => create(true)()]];
+const NEW = [['file-plus', 'New file', ALT + '+N', () => create(false)()], ['folder-plus', 'New folder', ALT + '+Shift+N', () => create(true)()]];
 const nodeMenu = (n, x, y) => menu(x, y, [...NEW, ['pencil', 'Rename', 'F2', () => rename(n)], ['trash', 'Delete', 'Del', () => remove(n), true]]);
 $('#tree').oncontextmenu = (e) => { e.preventDefault(); sel = { path: '', dir: true }; renderTree(); menu(e.clientX, e.clientY, NEW); };
 $('#tree').onkeydown = (e) => {
@@ -355,7 +360,8 @@ const runCurrent = guard(async () => {
   ws.send(JSON.stringify({ type: 'run', path: t.path }));
 });
 $('#run').onclick = runCurrent;
-$('#stop').onclick = () => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ type: 'stop' }));
+const stopRun = () => running && ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ type: 'stop' }));
+$('#stop').onclick = stopRun;
 
 // ---- boot ----
 $('#st-py').textContent = 'Python …';
