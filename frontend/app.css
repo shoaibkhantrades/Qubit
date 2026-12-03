@@ -145,7 +145,7 @@ body.dragging{user-select:none}
 #p-console .empty{left:-12px;z-index:2}
 
 /* results */
-#results-body{position:relative;flex:1;min-height:0}
+#results-body{position:relative;flex:1;min-height:0}.po #results{height:100vh}.po #toasts{bottom:12px}
 #results.full{position:fixed;inset:var(--top-h) 0 var(--status-h) 0;z-index:20;animation:pop .14s ease-out}
 
 /* statusbar */
@@ -217,3 +217,7 @@ dialog input:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 1px var
 .pbar{height:4px;background:var(--line)}.pbar i{display:block;height:100%;background:var(--accent)}
 .td mark{color:inherit;background:color-mix(in srgb,var(--amber) 45%,transparent)}
 .th.frz,.td.frz{position:sticky;left:0;z-index:1;background:var(--bg);box-shadow:1px 0 0 var(--line2)}.th.frz{z-index:3;background:var(--panel)}.tr.odd .td.frz{background:color-mix(in srgb,var(--line) 35%,var(--bg))}.tr.sel .td.frz{background:var(--sel)}
+.tpop.wide{width:300px;max-height:calc(100% - 70px);overflow:auto}.trow{display:grid;grid-template-columns:72px 1fr;gap:6px;align-items:center}.tgrid{display:grid;gap:6px}.tpop small{color:var(--dim)}
+.tchips{display:flex;flex-wrap:wrap;gap:4px;max-height:96px;overflow:auto}.tchip{display:flex;align-items:center;gap:4px;padding:2px 6px;font:11px var(--mono);border:1px solid var(--line2);border-radius:var(--r1)}.tchip:has(input:checked){border-color:var(--accent);color:var(--accent)}
+.tagg{display:grid;grid-template-columns:84px 1fr 26px;gap:4px}
+.spark{display:flex;align-items:flex-end;gap:1px;height:28px}.spark i{flex:1;min-height:1px;background:var(--accent);opacity:.8}

@@ -273,3 +273,144 @@ def test_restore_over_rest_and_temporal_filter(tmp_path):
     assert got["meta"]["path"] == "t.py" and got["items"][0]["rows"] == 3 and c.get("/api/runs", headers=H).json()[0]["id"] == rid
     f = lambda op, v: c.get(f"/api/run/{rid}/item/1/rows", headers=H, params={"filter": json.dumps([{"col": "t", "op": op, "value": v}])}).json()["total"]
     assert f("=", "2024-05-01") == 2 and f(">=", "2024-05-02") == 1 and f("between", ["2024-05-01", "2024-05-01 23:59"]) == 2
+
+
+# ---- Phase 2.6: zoom LOD, derived tables (summary), table -> chart ----
+def _seed(monkeypatch, d):  # qb.show writes into d exactly like a child process would
+    monkeypatch.setenv("QB_RUN_DIR", str(d))
+    monkeypatch.setattr(sys.modules["qb.show"], "_n", iter(range(1, 10**6)))
+    (Path(d) / "data").mkdir(exist_ok=True)
+
+
+def _big_line(n=300_000, time=False):
+    x = np.datetime64("2020-01-01T00:00:00") + np.arange(n).astype("timedelta64[s]") if time else np.arange(float(n))
+    return {"data": [{"type": "scattergl", "mode": "lines", "x": x, "y": np.sin(np.arange(n) / 777.0)}]}
+
+
+def test_lod_resamples_visible_range_and_clamps(rd):
+    from qubit import results
+    qb.plot(_big_line(), title="big")
+    (it,) = lines(rd)
+    assert it["opts"]["downsampled"] == [300_000, 50_000] and it["opts"]["lod"] == {"0": {"n": 300_000, "time": False}}  # kept count is the real one
+    assert (rd / "data" / "1.t0x.npy").is_file() and (rd / "data" / "1.t0y.npy").is_file() and not list((rd / "data").glob("*.tmp"))
+    r = results.lod(rd, it, 0, 1000, 2000, 4000)  # 1001 raw samples (+-1 edge sample) < 4000: raw points, no resampling
+    assert r["lod"] is False and r["n"] == 1003 and r["x"][0] == 999.0 and r["x"][-1] == 2001.0
+    r = results.lod(rd, it, 0, 0, 299_999, 1000)  # whole range, 1000 points: LTTB keeps both ends
+    assert r["lod"] is True and len(r["x"]) == 1000 and r["x"][0] == 0.0 and r["x"][-1] == 299_999.0
+    assert len(results.lod(rd, it, 0, 0, 299_999, 10**9)["x"]) == results.LOD_MAX  # points clamped
+    assert len(results.lod(rd, it, 0, 0, 299_999, 1)["x"]) == results.LOD_MIN
+
+
+def test_lod_datetime_axis_returns_iso_strings(rd):
+    from qubit import results
+    qb.plot(_big_line(time=True), title="t")
+    (it,) = lines(rd)
+    assert it["opts"]["lod"]["0"]["time"] is True
+    ms = lambda s: int(np.datetime64(s, "ms").astype("int64"))
+    r = results.lod(rd, it, 0, ms("2020-01-01T00:10:00"), ms("2020-01-01T00:20:00"), 4000)
+    assert r["x"][0].startswith("2020-01-01T00:09:59") and r["lod"] is False and len(r["x"]) == len(r["y"]) == r["n"]
+
+
+def test_lod_unsorted_x_keeps_old_behaviour_and_bad_input_is_rejected(rd):
+    from qubit import results
+    qb.plot({"data": [{"type": "scatter", "mode": "lines", "x": np.arange(300_000.0)[::-1], "y": np.arange(300_000.0)}]}, title="u")
+    qb.plot(_big_line(), title="ok")
+    a, b = lines(rd)
+    assert "lod" not in a["opts"] and a["opts"]["downsampled"] == [300_000, 50_000]  # descending x: no lod, plain LTTB as in Phase 2.5
+    for bad in (dict(trace=0, x0="a", x1=1), dict(trace=0, x0=5, x1=1), dict(trace=0, x0=float("nan"), x1=1), dict(trace=7, x0=0, x1=1), dict(trace="../x", x0=0, x1=1), dict(trace=-1, x0=0, x1=1)):
+        with pytest.raises(ResultError):
+            results.lod(rd, b, **bad)
+    with pytest.raises(ResultError, match="no lod"):
+        results.lod(rd, a, 0, 0, 1)
+    b2 = {**b, "n": 99}  # item number is part of the file name: a made-up item cannot reach another file
+    with pytest.raises(ResultError, match="missing"):
+        results.lod(rd, b2, 0, 0, 10)
+
+
+def test_max_points_zero_keeps_everything_and_writes_no_lod(rd):
+    qb.plot(_big_line(), max_points=0)
+    (it,) = lines(rd)
+    assert "lod" not in it["opts"] and not list((rd / "data").glob("*.npy"))
+
+
+def test_derived_file_resolution(tmp_path):
+    s = RunStore(tmp_path)
+    rid, d = s.new("t.py")
+    (d / "data" / "d3.parquet").write_bytes(b"x")
+    assert s.file(rid, -3).name == "d3.parquet"
+    for bad in (-4, -3.0, True):  # missing, not an int, bool
+        with pytest.raises(ResultError):
+            s.file(rid, bad)
+
+
+def test_summary_chart_and_stats_extras(rd):
+    pl = pytest.importorskip("polars")
+    from qubit import results
+    qb.table(pl.DataFrame({"g": ["a", "b", "a", "b", "a"], "v": [1.0, 2.0, 3.0, 4.0, 5.0], "i": [1, 2, 3, 4, 5]}), title="t")
+    (it,) = lines(rd)
+    p = rd / "data" / it["file"]
+    r = results.summary(p, {"group_by": ["g"], "aggs": [{"col": "v", "fn": "sum"}, {"col": "*", "fn": "count"}, {"col": "i", "fn": "max"}]})
+    assert (r["n"], r["rows"], r["file"]) == (-1, 2, "d1.parquet") and [c["name"] for c in r["columns"]] == ["g", "sum(v)", "count", "max(i)"]
+    assert results.rows(rd / "data" / r["file"])["rows"] == [["a", 9.0, 3, 5], ["b", 6.0, 2, 4]]
+    assert results.summary(p, {"aggs": [{"col": "v", "fn": "mean"}]})["rows"] == 1  # no group_by = whole table
+    assert results.summary(p, {"group_by": ["g"], "aggs": [{"col": "*", "fn": "count"}]}, [{"col": "v", "op": ">", "value": 2}])["rows"] == 2  # same structured filter as the grid
+    assert results.rows(rd / "data" / "d1.parquet")["total"] == 2 and (rd / "data" / "d3.parquet").is_file()
+    for bad in ({"group_by": ["nope"], "aggs": [{"col": "v", "fn": "sum"}]}, {"aggs": [{"col": "v", "fn": "drop"}]}, {"aggs": [{"col": "g", "fn": "mean"}]},
+                {"aggs": [{"col": "nope", "fn": "sum"}]}, {"aggs": [{"col": "*", "fn": "sum"}]}, {"aggs": [{"col": "v", "fn": "sum"}, {"col": "v", "fn": "sum"}]}, {"aggs": []},
+                {"group_by": ["g", "g"], "aggs": [{"col": "v", "fn": "sum"}]}, {"group_by": "g", "aggs": [{"col": "v", "fn": "sum"}]}, [], None):
+        with pytest.raises(ResultError):
+            results.summary(p, bad)
+    h = results.chart(p, {"type": "histogram", "x": "v", "bins": 5})["data"][0]
+    assert sum(h["y"]) == 5 and len(h["x"]) == 5 and h["type"] == "bar"
+    assert results.chart(p, {"type": "histogram", "x": "v", "bins": 10**6})["data"][0]["x"].__len__() == 200  # bins clamped
+    b = results.chart(p, {"type": "box", "y": "v", "by": "g"})["data"][0]
+    assert b["x"] == ["a", "b"] and b["median"] == [3.0, 3.0] and b["lowerfence"] == [1.0, 2.0]
+    assert results.chart(p, {"type": "line", "y": "v"})["data"][0]["y"] == [1.0, 2.0, 3.0, 4.0, 5.0]
+    assert results.chart(p, {"type": "line", "y": "v", "x": "i"}, [{"col": "v", "desc": True}])["data"][0]["x"] == [1, 2, 3, 4, 5]  # line with an x column is re-sorted by x
+    sc = results.chart(p, {"type": "scatter", "x": "i", "y": "v"}, None, [{"col": "g", "op": "=", "value": "a"}])["data"][0]
+    assert sc["x"] == [1, 3, 5] and sc["y"] == [1.0, 3.0, 5.0]
+    for bad in ({"type": "pie"}, {"type": "histogram", "x": "g"}, {"type": "scatter", "x": "i"}, {"type": "box", "y": "v"}, {"type": "line", "y": "v", "x": "g"}, {"type": "line", "y": "nope"}, "x"):
+        with pytest.raises(ResultError):
+            results.chart(p, bad)
+    s = results.stats(p, "v")
+    assert sum(s["hist"]) == 5 and len(s["hist"]) == 24 and "top" not in s
+    assert results.stats(p, "g")["top"] == [["a", 3], ["b", 2]]
+
+
+def test_chart_downsamples_big_tables(rd):
+    pl = pytest.importorskip("polars")
+    from qubit import results
+    n = 50_000
+    qb.table(pl.DataFrame({"i": np.arange(n), "v": np.sin(np.arange(n) / 100.0)}), title="big")
+    p = rd / "data" / lines(rd)[0]["file"]
+    assert len(results.chart(p, {"type": "line", "y": "v"})["data"][0]["x"]) == results.LINE_PTS  # never the raw 50k points
+    assert len(results.chart(p, {"type": "scatter", "x": "i", "y": "v"})["data"][0]["x"]) <= results.SCATTER_PTS
+
+
+def test_summary_chart_lod_endpoints(tmp_path, monkeypatch):
+    pytest.importorskip("polars")
+    c, ws, H = client_for(tmp_path)
+    rid, d = c.app.state.runner.runs.new("t.py")
+    _seed(monkeypatch, d)
+    import polars as pl
+    qb.table(pl.DataFrame({"g": ["a", "b", "a"], "v": [1.0, 2.0, 3.0]}), title="t")
+    qb.plot(_big_line(), title="p")
+    u = f"/api/run/{rid}/item"
+    body = {"group_by": ["g"], "aggs": [{"col": "v", "fn": "sum"}]}
+    r = c.post(f"{u}/1/summary", headers=H, json=body).json()
+    assert r["n"] == -1 and r["rows"] == 2
+    assert c.get(f"{u}/-1/rows", headers=H).json()["rows"] == [["a", 4.0], ["b", 2.0]]  # derived table served by the same grid endpoints
+    assert c.get(f"{u}/-1/stats", headers=H, params={"col": "sum(v)"}).status_code == 200
+    for b in ({**body, "aggs": [{"col": "v", "fn": "eval"}]}, {**body, "group_by": ["nope"]}, {"aggs": [{"col": "g", "fn": "sum"}]}):
+        assert c.post(f"{u}/1/summary", headers=H, json=b).status_code == 400
+    assert c.post(f"{u}/1/summary", json=body).status_code == 401
+    ch = c.get(f"{u}/1/chart", headers=H, params={"req": json.dumps({"type": "histogram", "x": "v", "bins": 5})})
+    assert ch.status_code == 200 and sum(ch.json()["data"][0]["y"]) == 3
+    for q in ("{bad", "[]", json.dumps({"type": "sql", "x": "v"}), "x" * 5000):
+        assert c.get(f"{u}/1/chart", headers=H, params={"req": q}).status_code == 400
+    ok = c.get(f"{u}/2/lod", headers=H, params={"trace": 0, "x0": 100, "x1": 5000, "points": 500})
+    assert ok.status_code == 200 and len(ok.json()["x"]) == 500 and ok.json()["lod"] is True
+    for q in ({"trace": 0, "x0": 5, "x1": 1}, {"trace": 5, "x0": 0, "x1": 1}, {"trace": 0, "x0": "a", "x1": 1}, {"trace": 0, "x0": 0}):
+        assert c.get(f"{u}/2/lod", headers=H, params=q).status_code in (400, 404, 422), q
+    assert c.get(f"{u}/1/lod", headers=H, params={"trace": 0, "x0": 0, "x1": 1}).status_code == 400  # a table has no lod data
+    assert c.get(f"{u}/2/lod", params={"trace": 0, "x0": 0, "x1": 1}).status_code == 401

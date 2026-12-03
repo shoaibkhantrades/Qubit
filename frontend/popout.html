@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<script>try{document.documentElement.dataset.theme=localStorage.getItem("qubit.theme")==="light"?"light":"dark"}catch(e){}</script>
+<title>Qubit Output</title>
+<link rel="stylesheet" href="/static/app.css">
+<!-- No token here: popout.js receives it by postMessage from the opener (same origin only). Plotly UMD loads as in index.html. -->
+<script src="/vendor/plotly.js-dist-min/plotly.min.js"></script>
+</head>
+<body class="po">
+<aside id="results" aria-label="Output (pop-out)">
+  <div class="bar"><span>Output</span><select id="runsel" class="runsel" aria-label="Run history" hidden></select><span class="acts"><button id="cols" class="ib" aria-label="Toggle two columns" aria-pressed="false" title="One / two columns"><i data-i="layout-right"></i></button><button id="rmore" class="ib" aria-label="Run actions" title="Export report, delete run, clear history"><i data-i="dots"></i></button><button id="dock" class="ib" aria-label="Close window and return Output to the main window" title="Dock back to the main window"><i data-i="shrink"></i></button></span></div>
+  <div id="results-body"><div class="empty"><b>Connecting to Qubit...</b><small>Open this window with the pop-out button in Qubit</small></div></div>
+</aside>
+<dialog id="dlg" aria-labelledby="dlg-t"><form method="dialog"><h2 id="dlg-t"></h2><p id="dlg-m"></p><input id="dlg-i" aria-labelledby="dlg-t" spellcheck="false" autocomplete="off"><div class="btns"><button type="button" id="dlg-x" class="btn">Cancel</button><button value="ok" id="dlg-ok" class="btn primary">OK</button></div></form></dialog>
+<div id="ctx" role="menu" hidden></div>
+<div id="toasts" aria-live="polite"></div>
+<script type="module" src="/static/popout.js"></script>
+</body>
+</html>

@@ -38,6 +38,13 @@ class RenameBody(BaseModel):  # also used by /api/copy
     dst: str
 
 
+class SummaryBody(BaseModel):  # structured: group_by columns + [{col, fn}] aggregations, same filter/q as the table view
+    group_by: list[str] = []
+    aggs: list[dict]
+    filter: list = []
+    q: str = ""
+
+
 class PathBody(BaseModel):
     path: str
 
@@ -241,6 +248,15 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
             raise HTTPException(400, f"invalid {what}")
         return v
 
+    def Jd(raw: str, what: str) -> dict:
+        try:
+            v = json.loads(raw) if raw and len(raw) <= 4_000 else None
+        except ValueError:
+            v = None
+        if not isinstance(v, dict):
+            raise HTTPException(400, f"invalid {what}")
+        return v
+
     @app.get("/api/runs")
     def list_runs():
         return store.runs()
@@ -264,6 +280,20 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
     def item_data(rid: str, n: int):
         p = R(store.file, rid, n)
         return FileResponse(p, media_type=results.MIME[p.suffix[1:]], headers={"Content-Security-Policy": "sandbox"})
+
+    @app.get("/api/run/{rid}/item/{n}/chart")
+    def item_chart(rid: str, n: int, req: str, sort: str = "", filter: str = "", q: str = ""):
+        return R(results.chart, R(store.file, rid, n), Jd(req, "chart request"), J(sort, "sort"), J(filter, "filter"), q[:200])
+
+    @app.post("/api/run/{rid}/item/{n}/summary")
+    def item_summary(rid: str, n: int, b: SummaryBody):
+        if len(b.filter) > 40:
+            raise HTTPException(400, "invalid filter")
+        return R(results.summary, R(store.file, rid, n), {"group_by": b.group_by, "aggs": b.aggs}, b.filter, b.q[:200])
+
+    @app.get("/api/run/{rid}/item/{n}/lod")
+    def item_lod(rid: str, n: int, trace: int, x0: float, x1: float, points: int = 4000):
+        return R(lambda: results.lod(store.dir(rid), store.item(rid, n), trace, x0, x1, points))
 
     @app.get("/api/run/{rid}/item/{n}/rows")
     def item_rows(rid: str, n: int, offset: int = 0, limit: int = 500, sort: str = "", filter: str = "", q: str = ""):

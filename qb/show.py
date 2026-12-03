@@ -1,6 +1,6 @@
 """qb.show: result protocol, child side. Heavy payloads go to $QB_RUN_DIR/data/<n>.<ext> (tmp + os.replace, atomic),
 then ONE complete JSON line is appended to items.jsonl. Without QB_RUN_DIR everything falls back to stdout."""
-import base64, datetime as dt, itertools, json, os
+import base64, datetime as dt, io, itertools, json, os
 from pathlib import Path
 
 import numpy as np
@@ -97,9 +97,11 @@ def lttb(x: np.ndarray, y: np.ndarray, n: int) -> np.ndarray:
     return np.asarray(idx)
 
 
-def downsample(obj, limit: int = 200_000):
+def downsample(obj, limit: int = 200_000, keep: dict | None = None):
     """Plot spec -> (spec, [orig, kept] or None). Line traces (scatter/scattergl with lines, numeric/datetime x,y) above `limit`
-    points are reduced with LTTB to limit//4 points (min 2000). Only x/y are thinned; limit=0 disables."""
+    points are reduced with LTTB to limit//4 points (min 2000). Only x/y are thinned; limit=0 disables.
+    `keep` (optional dict) receives {trace_index: (x, y, is_time)} with the full finite data of every thinned trace whose x is
+    sorted (x as int64 ms for datetime, else float64) so show() can store it for server-side zoom LOD."""
     if hasattr(obj, "to_plotly_json"):
         obj = obj.to_plotly_json()
     if not limit or not isinstance(obj, dict) or not isinstance(obj.get("data"), (list, tuple)):
@@ -117,9 +119,11 @@ def downsample(obj, limit: int = 200_000):
             if x.shape != y.shape or xn.dtype.kind not in "iuf":
                 raise ValueError
             fin = np.flatnonzero(np.isfinite(y) & np.isfinite(xn.astype("float64")))
-            keep = fin[lttb(xn[fin].astype("float64"), y[fin].astype("float64"), tgt)]
-            out.append({**t, "x": x[keep], "y": y[keep]})
-            info = [(info or [0, 0])[0] + len(y), (info or [0, 0])[1] + len(keep)]
+            keep_i = fin[lttb(xn[fin].astype("float64"), y[fin].astype("float64"), tgt)]
+            out.append({**t, "x": x[keep_i], "y": y[keep_i]})
+            if keep is not None and bool(np.all(np.diff(xn[fin]) >= 0)):
+                keep[len(out) - 1] = (xn[fin].astype("int64" if x.dtype.kind == "M" else "float64"), y[fin].astype("float64"), x.dtype.kind == "M")
+            info = [(info or [0, 0])[0] + len(y), (info or [0, 0])[1] + len(keep_i)]
         except (ValueError, KeyError, TypeError):
             out.append(t)
     return ({**obj, "data": out} if info else obj), info
@@ -206,7 +210,8 @@ def show(obj, title=None, tab=None, id=None, kind=None, **opts):
         it["rows"], it["columns"] = df.height, [{"name": c, "dtype": str(t)} for c, t in df.schema.items()]
         return _emit(it)
     if kind == "plot":
-        obj, ds = downsample(obj, int(opts.get("max_points", 200_000)))
+        full = {}
+        obj, ds = downsample(obj, int(opts.get("max_points", 200_000)), full)
         if ds:
             opts["downsampled"] = ds
         spec = _json(obj)
@@ -214,6 +219,13 @@ def show(obj, title=None, tab=None, id=None, kind=None, **opts):
             return print(f"[plot: {title or 'untitled'}, {len(spec.get('data', []))} traces]")
         it = _item(kind, title, tab, id, opts, file="")
         n = it["n"]
+        if full:  # full-resolution line data (.npy, memory-mapped by the server) so zooming can re-sample the visible range
+            for i, (x, y, tm) in full.items():
+                for ax, a in (("x", x), ("y", y)):
+                    b = io.BytesIO()
+                    np.save(b, a, allow_pickle=False)
+                    _write(n, f"t{i}{ax}.npy", b.getvalue())
+            it.setdefault("opts", {})["lod"] = {str(i): {"n": len(x), "time": tm} for i, (x, y, tm) in full.items()}
         it["file"] = _write(n, "json", json.dumps(spec, ensure_ascii=False, allow_nan=False).encode("utf-8"))
         return _emit(it)
     if kind == "image":
@@ -235,7 +247,6 @@ def show(obj, title=None, tab=None, id=None, kind=None, **opts):
 
 
 def _parquet(df) -> bytes:
-    import io
     b = io.BytesIO()
     df.write_parquet(b)
     return b.getvalue()

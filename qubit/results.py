@@ -7,6 +7,13 @@ KEEP = 30
 MAX_LIMIT = 2000
 RUN_ID = re.compile(r"[0-9]{1,9}")
 DATA_FILE = re.compile(r"[0-9]{1,9}\.(parquet|json|html|png|jpg|gif|webp|svg)")
+LOD_FILE = re.compile(r"[0-9]{1,9}\.t[0-9]{1,3}[xy]\.npy")  # full-resolution line data written by qb.show (never user-named)
+LOD_MIN, LOD_MAX = 200, 50_000
+DERIVED = re.compile(r"d[0-9]{1,4}\.parquet")  # tables derived by the server (summary); item numbers n < 0 map to these files
+AGGS = {"count", "sum", "mean", "min", "max", "median", "std"}
+NEEDS_NUM = {"sum", "mean", "median", "std"}
+CHARTS = {"histogram", "line", "scatter", "box"}
+MAX_GROUPS, MAX_DERIVED, LINE_PTS, SCATTER_PTS, BOX_CATS = 100_000, 50, 2000, 5000, 30
 OPS = {"contains", "=", "!=", ">", ">=", "<", "<=", "between", "isnull"}
 MIME = {"json": "application/json", "html": "text/plain; charset=utf-8", "png": "image/png", "jpg": "image/jpeg",
         "gif": "image/gif", "webp": "image/webp", "svg": "image/svg+xml", "parquet": "application/octet-stream"}
@@ -120,6 +127,11 @@ class RunStore:
         raise ResultError("item not found")
 
     def file(self, rid: str, n: int) -> Path:
+        if isinstance(n, int) and not isinstance(n, bool) and n < 0:  # derived table (summary): data/d<k>.parquet
+            p = self.dir(rid) / "data" / f"d{-n}.parquet"
+            if not DERIVED.fullmatch(p.name) or not p.is_file():
+                raise ResultError("data file missing")
+            return p
         name = self.item(rid, n).get("file", "")
         if not isinstance(name, str) or not DATA_FILE.fullmatch(name):
             raise ResultError("item has no data file")
@@ -243,4 +255,149 @@ def stats(p: Path, col: str, filters=None, search=""):
     c, num = pl.col(col), schema[col].is_numeric()
     r = lf.select(n=pl.len(), nulls=c.null_count(), uniq=c.n_unique(),
                   **({"min": c.min(), "max": c.max(), "mean": c.mean()} if num else {})).collect().row(0, named=True)
-    return {k: (None if isinstance(v, float) and v != v else v) for k, v in r.items()}
+    out = {k: (None if isinstance(v, float) and v != v else v) for k, v in r.items()}
+    if num and out.get("min") is not None and out.get("max") is not None:  # sparkline data for the header popover
+        out["hist"] = _hist(lf, pl, col, 24, float(out["min"]), float(out["max"]))
+    elif not num and out["n"]:
+        out["top"] = [[None if v is None else str(v), int(k)] for v, k in lf.select(c.cast(pl.Utf8)).group_by(col).agg(pl.len().alias("k")).sort("k", descending=True).head(5).collect().iter_rows()]
+    return out
+
+
+# ---- zoom LOD: re-sample the visible x-range of a downsampled line trace from its full-resolution .npy (numpy only) ----
+def lod(run_dir: Path, item: dict, trace, x0, x1, points=4000) -> dict:
+    """Structured params only: trace index, x0/x1 (epoch ms for time axes), points (clamped to LOD_MIN..LOD_MAX).
+    Returns {x, y, n (raw points in range), lod (True when re-sampled)}; raw points are returned when the range is small enough."""
+    import numpy as np
+    from qb.show import lttb
+    try:
+        trace, x0, x1, points = int(trace), float(x0), float(x1), int(points)
+    except (TypeError, ValueError):
+        raise ResultError("invalid lod parameters")
+    meta = ((item.get("opts") or {}).get("lod") or {}).get(str(trace))
+    if not isinstance(meta, dict) or not 0 <= trace < 1000:
+        raise ResultError("trace has no lod data")
+    if not (np.isfinite(x0) and np.isfinite(x1)) or x0 >= x1:
+        raise ResultError("invalid lod range")
+    points, n = min(max(points, LOD_MIN), LOD_MAX), item.get("n")
+    names = [f"{int(n)}.t{trace}{a}.npy" for a in "xy"]
+    if not all(LOD_FILE.fullmatch(nm) and (Path(run_dir) / "data" / nm).is_file() for nm in names):
+        raise ResultError("lod data missing")
+    x, y = (np.load(Path(run_dir) / "data" / nm, mmap_mode="r", allow_pickle=False) for nm in names)
+    i0, i1 = max(0, int(np.searchsorted(x, x0, "left")) - 1), min(len(x), int(np.searchsorted(x, x1, "right")) + 1)  # +-1 sample: the line reaches the edges
+    xs, ys = np.asarray(x[i0:i1]), np.asarray(y[i0:i1])
+    sampled = len(xs) > points
+    if sampled:
+        k = lttb(xs.astype("float64"), ys, points)
+        xs, ys = xs[k], ys[k]
+    xo = xs.astype("datetime64[ms]").astype(str).tolist() if meta.get("time") else xs.tolist()
+    return {"x": xo, "y": ys.tolist(), "n": i1 - i0, "lod": sampled}
+
+
+# ---- column stats extras, table -> chart, summary (all structured requests, polars lazy; no eval / SQL strings) ----
+def _need(v, msg):
+    if v is None or v == "":
+        raise ResultError(msg)
+    return v
+
+
+def _num(pl, col):
+    return pl.col(col).cast(pl.Float64)
+
+
+def _hist(lf, pl, col, bins, lo, hi) -> list:
+    """Equal-width bin counts of a numeric column (polars group_by, no full collect). lo == hi -> one bin."""
+    bins = min(max(int(bins), 1), 200)
+    if lo is None or hi is None or lo == hi:
+        return [lf.select(_num(pl, col).is_finite().sum()).collect().item() or 0]
+    idx = ((_num(pl, col) - lo) / (hi - lo) * bins).floor().clip(0, bins - 1).cast(pl.Int32).alias("b")
+    got = dict(lf.filter(_num(pl, col).is_finite()).select(idx).group_by("b").agg(pl.len().alias("n")).collect().iter_rows())
+    return [int(got.get(i, 0)) for i in range(bins)]
+
+
+def _derived(p: Path, df) -> tuple:
+    """Write a server-derived table next to the run data (tmp + os.replace) and return (n, file); oldest derived files are pruned."""
+    d = p.parent
+    ks = sorted(int(f.name[1:-8]) for f in d.glob("d*.parquet") if DERIVED.fullmatch(f.name))
+    for k in ks[: max(0, len(ks) - MAX_DERIVED + 1)]:
+        (d / f"d{k}.parquet").unlink(missing_ok=True)
+    k = (ks[-1] if ks else 0) + 1
+    tmp = d / f"d{k}.parquet.tmp"
+    df.write_parquet(tmp)
+    os.replace(tmp, d / f"d{k}.parquet")
+    return -k, f"d{k}.parquet"
+
+
+def summary(p: Path, req: dict, filters=None, search="") -> dict:
+    """req = {group_by:[cols], aggs:[{col, fn}]}; col '*' is allowed for count. Result is stored as a derived Parquet table (n < 0)."""
+    if not isinstance(req, dict):
+        raise ResultError("invalid summary request")
+    lf, pl, schema = _query(p, None, filters, search)
+    by, aggs = req.get("group_by") or [], req.get("aggs") or []
+    if not isinstance(by, list) or not isinstance(aggs, list) or len(by) > 4 or not 1 <= len(aggs) <= 16 or any(c not in schema for c in by) or len(set(by)) != len(by):
+        raise ResultError("invalid summary: group_by columns or aggs")
+    exprs, names = [], set(by)
+    for a in aggs:
+        if not isinstance(a, dict) or a.get("fn") not in AGGS or not (a.get("col") in schema or (a.get("col") == "*" and a.get("fn") == "count")):
+            raise ResultError("invalid agg")
+        col, fn = a["col"], a["fn"]
+        if fn in NEEDS_NUM and not schema[col].is_numeric():
+            raise ResultError(f"invalid agg: {fn} needs a numeric column")
+        name = "count" if col == "*" else f"{fn}({col})"
+        if name in names:
+            raise ResultError("duplicate agg")
+        names.add(name)
+        e = pl.len() if col == "*" else {"count": lambda c: c.count(), "sum": lambda c: c.sum(), "mean": lambda c: c.mean(), "min": lambda c: c.min(),
+                                         "max": lambda c: c.max(), "median": lambda c: c.median(), "std": lambda c: c.std()}[fn](pl.col(col))
+        exprs.append(e.alias(name))
+    out = lf.group_by(by).agg(exprs).sort(by, nulls_last=True) if by else lf.select(exprs)
+    df = out.head(MAX_GROUPS).collect()
+    n, file = _derived(p, df)
+    return {"n": n, "file": file, "rows": df.height, "truncated": df.height >= MAX_GROUPS, "columns": [{"name": c, "dtype": str(t)} for c, t in df.schema.items()]}
+
+
+def chart(p: Path, req: dict, sort=None, filters=None, search="") -> dict:
+    """Server-side aggregate/bin of the (filtered, sorted) table into a small Plotly spec: histogram | line (y vs row/x) | scatter | box by category."""
+    import numpy as np
+    from qb.show import lttb
+    if not isinstance(req, dict) or req.get("type") not in CHARTS:
+        raise ResultError("invalid chart request")
+    lf, pl, schema = _query(p, sort, filters, search)
+    t, col = req["type"], lambda k, num=True: (req.get(k) if req.get(k) in schema and (not num or schema[req.get(k)].is_numeric()) else None)
+    if t == "histogram":
+        x = _need(col("x"), "histogram needs a numeric column")
+        mm = lf.select(lo=_num(pl, x).filter(_num(pl, x).is_finite()).min(), hi=_num(pl, x).filter(_num(pl, x).is_finite()).max()).collect().row(0)
+        bins = min(max(int(req.get("bins") or 30), 5), 200)
+        cnt = _hist(lf, pl, x, bins, mm[0], mm[1])
+        lo, hi = mm
+        w = (hi - lo) / bins if lo is not None and hi != lo else 1
+        mid = [round(lo + (i + 0.5) * w, 10) for i in range(len(cnt))] if lo is not None else []
+        return {"data": [{"type": "bar", "x": mid, "y": cnt, "name": x}], "layout": {"title": {"text": f"Histogram: {x}"}, "xaxis": {"title": {"text": x}}, "yaxis": {"title": {"text": "count"}}, "bargap": 0.02}}
+    if t == "box":
+        y, by = col("y"), col("by", False)
+        if not y or not by:
+            raise ResultError("box needs a numeric y and a category column")
+        g = lf.group_by(by).agg(_n=pl.len(), _lo=pl.col(y).min(), _q1=pl.col(y).quantile(0.25), _med=pl.col(y).median(), _q3=pl.col(y).quantile(0.75), _hi=pl.col(y).max(), _mean=pl.col(y).mean()).sort("_n", descending=True).head(BOX_CATS).collect()
+        c = {k: g[k].to_list() for k in g.columns}
+        return {"data": [{"type": "box", "x": [str(v) for v in c[by]], "lowerfence": c["_lo"], "q1": c["_q1"], "median": c["_med"], "q3": c["_q3"], "upperfence": c["_hi"], "mean": c["_mean"], "name": y}],
+                "layout": {"title": {"text": f"{y} by {by}"}, "xaxis": {"title": {"text": by}, "type": "category"}, "yaxis": {"title": {"text": y}}, "showlegend": False}}
+    y = _need(col("y"), f"{t} needs a numeric y column")
+    if t == "scatter":
+        x = _need(col("x"), "scatter needs a numeric x column")
+        n = lf.select(pl.len()).collect().item()
+        d = lf.select([x, y] if x != y else [x]).drop_nulls().collect().gather_every(max(1, -(-n // SCATTER_PTS)))  # stride sample: never more than ~SCATTER_PTS raw points
+        xs, ys = d[x].to_list(), d[y].to_list()
+        return {"data": [{"type": "scattergl", "mode": "markers", "x": xs, "y": ys, "name": f"{y} vs {x}"}], "layout": {"title": {"text": f"{y} vs {x}"}, "xaxis": {"title": {"text": x}}, "yaxis": {"title": {"text": y}}}}
+    xc = req.get("x")  # line: y vs row index, or vs a numeric/temporal x column
+    if xc is not None and (xc not in schema or not (schema[xc].is_numeric() or schema[xc].is_temporal())):
+        raise ResultError("invalid x column")
+    d = lf.select([xc, y] if xc else [y]).drop_nulls().collect()
+    yv = d[y].cast(pl.Float64).to_numpy()
+    xv = d[xc].to_numpy() if xc else np.arange(len(yv))
+    if xc:
+        o = np.argsort(xv, kind="stable")
+        xv, yv = xv[o], yv[o]
+    xn = xv.astype("datetime64[ms]").astype("int64") if xv.dtype.kind == "M" else xv.astype("float64")
+    ok = np.flatnonzero(np.isfinite(yv) & np.isfinite(xn.astype("float64")))
+    k = ok[lttb(xn[ok].astype("float64"), yv[ok], LINE_PTS)] if len(ok) > LINE_PTS else ok
+    xo = xv[k].astype("datetime64[ms]").astype(str).tolist() if xv.dtype.kind == "M" else xv[k].tolist()
+    return {"data": [{"type": "scatter", "mode": "lines", "x": xo, "y": yv[k].tolist(), "name": y}], "layout": {"title": {"text": f"{y} vs {xc or 'row'}"}, "xaxis": {"title": {"text": xc or "row"}}, "yaxis": {"title": {"text": y}}}}

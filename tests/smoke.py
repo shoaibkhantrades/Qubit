@@ -1,5 +1,5 @@
 """Server smoke test (used by CI): start, hit endpoints, run + stop a script over WebSocket, shut down."""
-import json, re, subprocess, sys, threading, urllib.error, urllib.request
+import json, re, subprocess, sys, threading, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 from websockets.sync.client import connect
@@ -71,6 +71,36 @@ try:
         assert rid not in [r["id"] for r in call("GET", "/api/runs")]
     finally:
         call("DELETE", "/api/file?path=_smoke_fail.py")
+    call("PUT", "/api/file", {"path": "_smoke_lod.py", "content": "import numpy as np, qb\nx = np.arange(300000.0)\nqb.plot({'data': [{'type': 'scattergl', 'mode': 'lines', 'x': x, 'y': np.sin(x / 500)}]}, title='big')\nqb.table({'g': ['a', 'b', 'a'], 'v': [1.0, 2.0, 3.0]}, title='t')\n"})
+    try:  # Phase 2.6: zoom LOD, summary (derived table) and table -> chart over real HTTP
+        with connect(f"ws://{base[len('http://'):]}/ws?token={token}") as ws:
+            ws.send(json.dumps({"type": "run", "path": "_smoke_lod.py"}))
+            items, rid = {}, None
+            while True:
+                m = json.loads(ws.recv(timeout=60))
+                rid = m.get("run", rid)
+                if m["type"] == "result":
+                    items[m["item"]["kind"]] = m["item"]
+                if m["type"] == "exit":
+                    assert m["code"] == 0, m
+                    break
+        pn, tn = items["plot"]["n"], items["table"]["n"]
+        assert items["plot"]["opts"]["lod"]["0"]["n"] == 300000
+        lod = call("GET", f"/api/run/{rid}/item/{pn}/lod?trace=0&x0=1000&x1=2000&points=300")
+        assert lod["lod"] and len(lod["x"]) == 300 and lod["n"] > 900, lod
+        sm = call("POST", f"/api/run/{rid}/item/{tn}/summary", {"group_by": ["g"], "aggs": [{"col": "v", "fn": "sum"}]})
+        assert sm["n"] < 0 and call("GET", f"/api/run/{rid}/item/{sm['n']}/rows")["rows"] == [["a", 4.0], ["b", 2.0]]
+        ch = call("GET", f"/api/run/{rid}/item/{tn}/chart?req=" + urllib.parse.quote(json.dumps({"type": "histogram", "x": "v", "bins": 5})))
+        assert sum(ch["data"][0]["y"]) == 3
+        for bad in (f"/api/run/{rid}/item/{pn}/lod?trace=0&x0=5&x1=1", f"/api/run/{rid}/item/{tn}/chart?req=%7Bbad"):
+            try:
+                call("GET", bad)
+                sys.exit("FAIL: bad request accepted " + bad)
+            except urllib.error.HTTPError as e:
+                assert e.code == 400, e.code
+        assert get("/static/popout.html").status == 200 and get("/static/ui.js").status == 200
+    finally:
+        call("DELETE", "/api/file?path=_smoke_lod.py")
     assert get("/static/results.js").status == 200
     print("smoke OK")
 finally:

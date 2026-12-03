@@ -36,6 +36,8 @@ export function mount(container, deps) {
   const GET = (path, signal, method) => fetch(path, { method, signal, headers: { 'X-Qubit-Token': token } }).then((r) => { if (!r.ok) return r.json().catch(() => ({})).then((j) => { throw new Error(j.detail || j.error || r.statusText); }); return r; });
   const J = (path, signal) => GET(path, signal).then((r) => r.json());
   const save = (blob, name) => { const a = h('a', { href: URL.createObjectURL(blob), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); };
+  let localN = 0; // local-only cards (table -> chart, summary): never script items, not saved with the run
+  const POSTJ = (path, body) => fetch(path, { method: 'POST', headers: { 'X-Qubit-Token': token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json().catch(() => ({})).then((j) => { if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : j.error || 'Request failed'); return j; }));
   const copyText = (t) => navigator.clipboard.writeText(t).then(() => toast('Copied', 'ok'), () => toast('Clipboard blocked by the browser'));
 
   // ---- plot ----
@@ -98,8 +100,19 @@ export function mount(container, deps) {
         gd.on('plotly_hover', (e) => { if (busy) return; const x = e.points?.[0]?.x; if (x == null) return; busy = true; try { peers().forEach((g) => Plotly.Fx.hover(g, { xval: ms(x) })); } catch { /* peer not ready */ } finally { busy = false; } });
         gd.on('plotly_unhover', () => { if (!busy) peers().forEach((g) => { try { Plotly.Fx.unhover(g); } catch { /* ignore */ } }); });
       };
-      const boot = () => J(`${card.base}/item/${it.n}/data`, ac.signal).then((sp) => { spec = sp; return draw(); }).then(() => {
-        ro = new ResizeObserver(() => { if (!gd.clientWidth) return; if ((gd.clientWidth < 560) !== narrow) draw(); else Plotly.Plots.resize(gd); }); ro.observe(gd); tools.sl.disabled = !isTS(); linkUp();
+      const lodKeys = Object.keys(it.opts?.lod || {}).map(Number); let lodTimer = 0, lodCtl = null, lodOn = false, badge = null; // zoom LOD: opts.lod = traces whose full data lives on the server
+      const tms = (v) => (typeof v === 'string' ? Date.parse(v.replace(' ', 'T') + 'Z') : +v);
+      const lodRestore = () => { lodCtl?.abort(); if (!lodOn) return; lodOn = false; Plotly.restyle(gd, { x: lodKeys.map((k) => spec.data[k].x), y: lodKeys.map((k) => spec.data[k].y) }, lodKeys); if (badge) badge.textContent = `LTTB ${kfmt(it.opts.downsampled[0])}>${kfmt(it.opts.downsampled[1])}`; };
+      const lodNow = async () => { // visible x-range -> server re-samples that range from the full-resolution trace (LTTB), only those traces are restyled
+        const xa = gd._fullLayout?.xaxis; if (!lodKeys.length || !spec || !xa) return; if (xa.autorange || !xa.range) return lodRestore();
+        const [a, b] = xa.range.map(tms); if (!(a < b)) return; lodCtl?.abort(); const ctl = lodCtl = new AbortController(), pts = Math.min(20000, Math.max(2000, gd.clientWidth * 4));
+        try { const rs = await Promise.all(lodKeys.map((k) => J(`${card.base}/item/${it.n}/lod?trace=${k}&x0=${a}&x1=${b}&points=${pts}`, ctl.signal))); if (ctl.signal.aborted) return;
+          lodOn = true; Plotly.restyle(gd, { x: rs.map((r) => r.x), y: rs.map((r) => r.y) }, lodKeys); if (badge) badge.textContent = `LOD ${kfmt(rs.reduce((n, r) => n + r.x.length, 0))}/${kfmt(rs.reduce((n, r) => n + r.n, 0))}`;
+        } catch (e) { if (e.name !== 'AbortError') toast('Zoom detail failed: ' + e.message); }
+      };
+      const lodUp = () => { if (lodKeys.length) gd.on('plotly_relayout', () => { clearTimeout(lodTimer); lodTimer = setTimeout(lodNow, 250); }); };
+      const boot = () => (it.spec ? Promise.resolve(it.spec) : J(`${card.base}/item/${it.n}/data`, ac.signal)).then((sp) => { spec = sp; return draw(); }).then(() => {
+        ro = new ResizeObserver(() => { if (!gd.clientWidth) return; if ((gd.clientWidth < 560) !== narrow) draw(); else Plotly.Plots.resize(gd); }); ro.observe(gd); tools.sl.disabled = !isTS(); linkUp(); lodUp();
       }).catch((e) => { if (e.name !== 'AbortError') body.append(h('p', { className: 'rerr', textContent: e.message })); });
       if ('IntersectionObserver' in window) { io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); boot(); } }); io.observe(body); } else boot(); // lazy: hidden tabs / off-screen cards cost nothing until seen
       const tb = (icon, label, fn) => h('button', { className: 'ib', ariaLabel: label, title: label, ariaPressed: 'false', onclick: fn }, ic(icon));
@@ -112,8 +125,8 @@ export function mount(container, deps) {
         if (k === 'r') reset(); else if (k === 'l') togg('log'); else if (k === 's' && !tools.sl.disabled) togg('slider'); else if (k === 'm' || k === 'contextmenu' || (e.shiftKey && k === 'f10')) { e.preventDefault(); const r = gd.getBoundingClientRect(); card.openMenu(r.left + 24, r.top + 24); } };
       const exp = (name, p, fmt, w, hh, ext) => async () => { try { const u = await toImage(spec, p, fmt, w || gd.clientWidth, hh || gd.clientHeight); save(await dataURLBlob(u), `${slug(it.title)}${name}.${ext || fmt}`); } catch (e) { toast('Export failed: ' + e.message); } };
       const traceCsv = (t, i) => () => { const y = arr(t.y), x = arr(t.x) || (y && y.map((_, k) => k)); if (!y) return toast('This trace has no y data'); save(new Blob([['x,y', ...y.map((v, k) => `${csvCell(String(x[k] ?? ''))},${v ?? ''}`)].join('\n')], { type: 'text/csv' }), `${slug(it.title)}-${slug(t.name || 'trace' + (i + 1))}.csv`); };
-      return { tools: [...Object.values(tools), ...(it.opts?.downsampled ? [h('small', { className: 'ck', textContent: `LTTB ${kfmt(it.opts.downsampled[0])}>${kfmt(it.opts.downsampled[1])}`, title: 'Line downsampled with LTTB before display (the script kept the full data)' })] : [])],
-        destroy: () => { ac.abort(); io?.disconnect(); ro?.disconnect(); links.get(key)?.delete(gd); window.Plotly && Plotly.purge(gd); }, theme: () => spec && draw(), spec: () => spec,
+      return { tools: [...Object.values(tools), ...(it.opts?.downsampled ? [badge = h('small', { className: 'ck', textContent: `LTTB ${kfmt(it.opts.downsampled[0])}>${kfmt(it.opts.downsampled[1])}`, title: lodKeys.length ? 'Line downsampled with LTTB; zooming re-samples the visible range from the full data (LOD)' : 'Line downsampled with LTTB before display (x was not sorted, so zoom cannot add detail; use max_points=0)' })] : [])],
+        destroy: () => { ac.abort(); lodCtl?.abort(); clearTimeout(lodTimer); io?.disconnect(); ro?.disconnect(); links.get(key)?.delete(gd); window.Plotly && Plotly.purge(gd); }, theme: () => spec && draw().then(() => { lodOn = false; lodNow(); }), spec: () => spec,
         get menu() { return [['download', 'PNG (as shown)', '', exp('', 'ch', 'png')], ['download', 'PNG 4K (3840x2160)', '', exp('-4k', 'ch', 'png', 3840, 2160)], ['download', 'SVG', '', exp('', 'ch', 'svg')],
           ['download', 'PNG light, for print', '', exp('-print', 'chl', 'png', 1600, 900)],
           ['copy', 'Copy image', '', async () => { try { const u = await toImage(spec, 'ch', 'png', gd.clientWidth, gd.clientHeight); await navigator.clipboard.write([new ClipboardItem({ 'image/png': await dataURLBlob(u) })]); toast('Image copied', 'ok'); } catch (e) { toast('Copy failed: ' + e.message); } }],
@@ -131,7 +144,8 @@ export function mount(container, deps) {
     const search = h('input', { type: 'search', placeholder: 'Search all columns', ariaLabel: 'Search table', className: 'tsearch', spellcheck: false });
     const bcols = h('button', { className: 'ib', ariaLabel: 'Show or hide columns', title: 'Columns' }, ic('cols')), bcsv = h('button', { className: 'ib', ariaLabel: 'Export CSV', title: 'Export CSV (filter and sort applied)' }, ic('download'));
     const bfz = h('button', { className: 'ib', ariaLabel: 'Freeze first column', title: 'Freeze first column', ariaPressed: String(T.frz) }, ic('pin'));
-    bar.append(search, info, bfz, bcols, bcsv); bfz.onclick = () => { T.frz = !T.frz; bfz.ariaPressed = String(T.frz); head(); draw(); };
+    const bplot = h('button', { className: 'ib', ariaLabel: 'Plot from table', title: 'Plot (histogram, line, scatter, box) of the current view' }, ic('chart')), bsum = h('button', { className: 'ib', ariaLabel: 'Summary (group by)', title: 'Summary: group by + aggregates' }, ic('sigma'));
+    bar.append(search, info, bplot, bsum, bfz, bcols, bcsv); bfz.onclick = () => { T.frz = !T.frz; bfz.ariaPressed = String(T.frz); head(); draw(); };
     const sc = h('div', { className: 'tscroll', tabIndex: 0, role: 'grid', ariaLabel: it.title || 'Table' }), hd = h('div', { className: 'thead', role: 'row' }), sizer = h('div', { className: 'tsizer' }), rows = h('div', { className: 'trows' });
     sizer.append(rows); sc.append(hd, sizer); body.append(bar, sc);
     const vis = () => T.cols.map((c, i) => ({ ...c, i })).filter((c) => !T.hidden.has(c.name)), W = (c) => T.w.get(c.name);
@@ -227,6 +241,36 @@ export function mount(container, deps) {
     let st; search.oninput = () => { clearTimeout(st); st = setTimeout(() => { T.q = search.value.trim(); reload(); }, 250); };
     bcols.onclick = () => { const r = bcols.getBoundingClientRect(); menu(r.left, r.bottom + 2, T.cols.map((c) => [T.hidden.has(c.name) ? 'x' : 'check', c.name, '', () => { T.hidden.has(c.name) ? T.hidden.delete(c.name) : T.hidden.add(c.name); head(); layout(); draw(); }])); };
     bcsv.onclick = async () => { try { save(await (await GET(`${url}/csv?${qs()}`)).blob(), `${slug(it.title)}.csv`); } catch (e) { toast('CSV export failed: ' + e.message); } };
+    // ---- analysis (Phase 2.6): Plot / Summary are structured server requests over the CURRENT filter + sort view; results open as local cards ----
+    const panel = (title, kids, run) => {
+      body.querySelector('.tpop')?.remove(); const done = () => { p.remove(); sc.focus(); };
+      const p = h('div', { className: 'tpop wide', role: 'dialog', ariaLabel: title }, h('b', { textContent: title }), ...kids, h('div', { className: 'btns' }, h('button', { className: 'btn', textContent: 'Cancel', onclick: done }), h('button', { className: 'btn', textContent: 'Run', onclick: async () => { try { await run(); done(); } catch (e) { toast(e.message); } } })));
+      p.onkeydown = (e) => { if (e.key === 'Escape') done(); }; body.append(p); p.style.left = '8px'; p.querySelector('select,input')?.focus();
+    };
+    const sel = (label, cols, none) => { const s = h('select', { ariaLabel: label }); if (none) s.append(h('option', { value: '', textContent: none })); cols.forEach((c) => s.append(h('option', { value: c.name, textContent: c.name }))); return s; };
+    const row = (label, el) => h('label', { className: 'trow' }, h('small', { textContent: label }), el);
+    const local = (o) => add({ ...o, id: `local:${++localN}`, n: o.n ?? -1e6 - localN, tab: it.tab, opts: { local: true, ...o.opts } });
+    bplot.onclick = () => {
+      const num = T.cols.filter((c) => isNum(c.dtype)), type = h('select', { ariaLabel: 'Chart type' }, ...[['histogram', 'Histogram'], ['line', 'Line: value vs row / x'], ['scatter', 'Scatter x vs y'], ['box', 'Box by category']].map(([v, t]) => h('option', { value: v, textContent: t })));
+      const x = sel('x column', num), xl = sel('x column (optional)', T.cols.filter((c) => isNum(c.dtype) || isTime(c.dtype)), 'row index'), y = sel('y column', num), by = sel('category column', T.cols), bins = h('input', { type: 'number', value: 30, min: 5, max: 200, ariaLabel: 'Bins' });
+      const fields = { histogram: [row('Column', x), row('Bins', bins)], line: [row('Value', y), row('x', xl)], scatter: [row('x', x), row('y', y)], box: [row('Value', y), row('Category', by)] }, slot = h('div', { className: 'tgrid' });
+      const fill = () => slot.replaceChildren(...fields[type.value]); type.onchange = fill; fill();
+      panel('Plot from table', [row('Type', type), slot], async () => {
+        const t = type.value, req = { type: t, x: t === 'line' ? xl.value || null : x.value, y: y.value, by: by.value, bins: +bins.value };
+        const sp = await J(`${url}/chart?req=${encodeURIComponent(JSON.stringify(req))}&${qs()}`); local({ kind: 'plot', title: sp.layout?.title?.text || 'Plot', spec: sp, opts: { height: 320 } });
+      });
+    };
+    bsum.onclick = () => {
+      const gb = new Set(), chips = h('div', { className: 'tchips' }), aggs = h('div', { className: 'tgrid' });
+      T.cols.forEach((c) => { const cb = h('input', { type: 'checkbox', ariaLabel: `Group by ${c.name}`, onchange: () => (cb.checked ? gb.add(c.name) : gb.delete(c.name)) }); chips.append(h('label', { className: 'tchip' }, cb, c.name)); });
+      const addAgg = (col = '*', fn = 'count') => { const c = sel('Aggregate column', T.cols), f = h('select', { ariaLabel: 'Aggregate function' }, ...['count', 'sum', 'mean', 'min', 'max', 'median', 'std'].map((k) => h('option', { value: k, textContent: k }))); c.prepend(h('option', { value: '*', textContent: '* (rows)' })); c.value = col; f.value = fn;
+        const r = h('div', { className: 'tagg' }, f, c, h('button', { className: 'ib', ariaLabel: 'Remove aggregate', title: 'Remove', onclick: () => r.remove() }, ic('x'))); r.f = f; r.c = c; aggs.append(r); };
+      addAgg(); const more = h('button', { className: 'btn', textContent: 'Add aggregate', onclick: () => addAgg(T.cols.find((c) => isNum(c.dtype))?.name || '*', 'mean') });
+      panel('Summary', [h('small', { textContent: 'Group by (none = whole table)' }), chips, h('small', { textContent: 'Aggregates' }), aggs, more], async () => {
+        const list = [...aggs.children].map((r) => ({ col: r.c.value, fn: r.f.value })), r = await POSTJ(`${url}/summary`, { group_by: [...gb], aggs: list, filter: T.filters, q: T.q });
+        local({ kind: 'table', n: r.n, file: r.file, rows: r.rows, columns: r.columns, title: `Summary${gb.size ? ': ' + [...gb].join(', ') : ''}`, opts: {} }); if (r.truncated) toast('Summary truncated to the first rows', 'info');
+      });
+    };
     function pop(c, anchor) { // filter + stats popover
       body.querySelector('.tpop')?.remove(); const cur = T.filters.find((f) => f.col === c.name);
       const op = h('select', { ariaLabel: 'Filter operator' }), v1 = h('input', { ariaLabel: 'Filter value', spellcheck: false }), v2 = h('input', { ariaLabel: 'Upper value', spellcheck: false }), stat = h('div', { className: 'tstat', textContent: 'Loading stats...' });
@@ -235,11 +279,14 @@ export function mount(container, deps) {
       if (cur) { op.value = cur.op; if (cur.op === 'between') [v1.value, v2.value] = cur.value; else v1.value = cur.value ?? ''; }
       const sync = () => { v2.hidden = op.value !== 'between'; v1.hidden = op.value === 'isnull'; }; op.onchange = sync; sync();
       const apply = () => { const o = op.value, n = isNum(c.dtype), cast = (x) => (n && x !== '' && !isNaN(+x) ? +x : x); T.filters = T.filters.filter((f) => f.col !== c.name); if (o === 'isnull') T.filters.push({ col: c.name, op: o, value: null }); else if (v1.value !== '') T.filters.push({ col: c.name, op: o, value: o === 'between' ? [cast(v1.value), cast(v2.value)] : cast(v1.value) }); p.remove(); reload(); };
-      const p = h('div', { className: 'tpop', role: 'dialog', ariaLabel: `Filter ${c.name}` }, h('b', { textContent: c.name }), stat, op, v1, v2,
+      const spark = h('div', { className: 'spark' }), p = h('div', { className: 'tpop', role: 'dialog', ariaLabel: `Filter ${c.name}` }, h('b', { textContent: c.name }), stat, spark, op, v1, v2,
         h('div', { className: 'btns' }, h('button', { className: 'btn', textContent: 'Clear', onclick: () => { T.filters = T.filters.filter((f) => f.col !== c.name); p.remove(); reload(); } }), h('button', { className: 'btn', textContent: 'Hide', onclick: () => { T.hidden.add(c.name); p.remove(); head(); layout(); draw(); } }), h('button', { className: 'btn', textContent: 'Apply', onclick: apply })));
       p.onkeydown = (e) => { if (e.key === 'Enter') apply(); if (e.key === 'Escape') { p.remove(); sc.focus(); } };
       body.append(p); p.style.left = Math.max(0, Math.min(anchor.getBoundingClientRect().left - body.getBoundingClientRect().left, body.clientWidth - 232)) + 'px'; v1.focus();
-      J(`${url}/stats?col=${encodeURIComponent(c.name)}&filter=${encodeURIComponent(JSON.stringify(T.filters.filter((f) => f.col !== c.name)))}&q=${encodeURIComponent(T.q)}`).then((s) => { stat.replaceChildren(...Object.entries(s).filter(([, x]) => x != null).map(([k, x]) => h('span', {}, h('small', { textContent: k }), h('code', { textContent: typeof x === 'number' ? nf.format(x) : String(x) })))); }).catch((e) => { stat.textContent = e.message; });
+      J(`${url}/stats?col=${encodeURIComponent(c.name)}&filter=${encodeURIComponent(JSON.stringify(T.filters.filter((f) => f.col !== c.name)))}&q=${encodeURIComponent(T.q)}`)        .then((s) => { // hist = 24 equal-width bins (numeric), top = most frequent values (text); drawn with DOM nodes only
+        if (s.hist) { const mx = Math.max(...s.hist, 1); spark.setAttribute('role', 'img'); spark.setAttribute('aria-label', 'Value distribution'); spark.replaceChildren(...s.hist.map((v) => h('i', { style: `height:${Math.max(v ? 6 : 1, v / mx * 100)}%`, title: String(v) }))); }
+        else if (s.top) { spark.className = 'tstat'; spark.replaceChildren(...s.top.map(([v, k]) => h('span', {}, h('small', { textContent: v ?? 'null' }), h('code', { textContent: ni.format(k) })))); }
+        stat.replaceChildren(...Object.entries(s).filter(([k, x]) => x != null && k !== 'hist' && k !== 'top').map(([k, x]) => h('span', {}, h('small', { textContent: k }), h('code', { textContent: typeof x === 'number' ? nf.format(x) : String(x) })))); }).catch((e) => { stat.textContent = e.message; });
     }
     new ResizeObserver(draw).observe(sc); head(); layout(); page(0, T.ver); info.textContent = `${ni.format(it.rows)} rows`;
     return { destroy: () => T.ctl.abort(), menu: [['download', 'Export CSV (filter + sort)', '', () => bcsv.click()], ['download', 'Download Parquet (original)', '', getParquet], ['copy', 'Copy selection', 'Mod+C', () => copyText(selText())], ...copyAs] };
@@ -276,11 +323,12 @@ export function mount(container, deps) {
     c.api = {};
     try { c.api = R[it.kind]?.(it, body, c) || {}; } catch (e) { body.append(h('p', { className: 'rerr', textContent: `Cannot render ${it.kind}: ${e.message}` })); }
     head.append(...(c.api.tools || []), pin, col, exp, mn);
-    const items = () => [['pencil', 'Rename card', 'F2', rename], ...(c.api.menu || []), null, ['copy', 'Copy item JSON', '', () => copyText(JSON.stringify(it, null, 2))]];
+    const items = () => [['pencil', 'Rename card', 'F2', rename], ...(c.api.menu || []), ...(it.opts?.local ? [['trash', 'Remove card', '', () => drop(c)]] : []), null, ['copy', 'Copy item JSON', '', () => copyText(JSON.stringify(it, null, 2))]];
     c.openMenu = (x, y) => menu(x, y, items());
     mn.onclick = () => { const r = mn.getBoundingClientRect(); c.openMenu(r.right - 190, r.bottom + 2); };
     return c;
   }
+  function drop(c) { c.api.destroy?.(); cards = cards.filter((x) => x !== c); c.el.remove(); render(); }
   function place(c, i) { const at = Math.min(Math.max(i, 0), cards.length - 1); cards.splice(cards.indexOf(c), 1); cards.splice(at, 0, c); stack.replaceChildren(...cards.map((x) => x.el)); }
   stack.ondragover = (e) => { if (drag) e.preventDefault(); };
   stack.ondrop = (e) => { if (!drag) return; e.preventDefault(); const to = cards.find((x) => x.el === e.target.closest('.card')); if (to && to !== drag) place(drag, cards.indexOf(to)); drag = null; };
@@ -294,7 +342,8 @@ export function mount(container, deps) {
   const q = new Map(); let qraf = 0;
   function put(it) {
     if (rv.parentNode !== container) container.replaceChildren(rv);
-    const i = it.id != null ? cards.findIndex((c) => c.it.id === it.id) : -1, nc = card(it);
+    let i = it.id != null ? cards.findIndex((c) => c.it.id === it.id) : -1; const nc = card(it);
+    if (i < 0 && it.id == null) { const j = cards.findIndex((c) => c.it.id == null && c.it.n === it.n); if (j >= 0) i = j; } // same item twice (REST restore + live stream): replace, never duplicate
     if (i >= 0) { const old = cards[i], was = old.el.classList.contains('collapsed'); old.api.destroy?.(); old.el.replaceWith(nc.el); if (was) nc.el.classList.add('collapsed'); cards[i] = nc; return null; }
     cards.push(nc); stack.append(nc.el); return nc;
   }
@@ -338,7 +387,7 @@ export function mount(container, deps) {
       for (const c of cards) {
         const it = c.it, e = { kind: it.kind, title: c.label, tab: tabOf(it) };
         if (it.kind === 'text') e.text = it.text; else if (it.kind === 'metrics') e.metrics = it.metrics;
-        else if (it.kind === 'plot') { const f = figure(await J(`${c.base}/item/${it.n}/data`), 'chl'); e.fig = { data: f.data, layout: { ...f.layout, autosize: true, template: tpl } }; }
+        else if (it.kind === 'plot') { const f = figure(it.spec || await J(`${c.base}/item/${it.n}/data`), 'chl'); e.fig = { data: f.data, layout: { ...f.layout, autosize: true, template: tpl } }; }
         else if (it.kind === 'table') { const r = await J(`${c.base}/item/${it.n}/rows?offset=0&limit=2000&sort=${encodeURIComponent(JSON.stringify(parseSort(it.opts?.sort, it.columns)))}&filter=[]&q=`); Object.assign(e, { cols: it.columns, rows: r.rows, total: it.rows, formats: it.opts?.formats || {} }); }
         else if (it.kind === 'html') e.html = await (await GET(`${c.base}/item/${it.n}/data`)).text();
         else if (it.kind === 'image') e.img = await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); GET(`${c.base}/item/${it.n}/data`).then((r) => r.blob()).then((b) => fr.readAsDataURL(b)); });
@@ -369,6 +418,7 @@ function show(){secs.forEach((s,i)=>{s.hidden=D[i].tab!==cur});nav.replaceChildr
   return {
     add: (it) => { if (viewRun === liveRun) add(it); }, clear: () => { if (viewRun === liveRun) clear(); },
     runStarted(id, path) { liveRun = viewRun = id; runPath = path || ''; clear(); refreshRuns().then(() => { if (deps.runsel) deps.runsel.value = id; }); },
+    follow: async (id, path) => { liveRun = id; await load(id); await refreshRuns(); }, // pop-out opened mid-run: load what exists, then keep receiving live items
     runEnded: refreshRuns, theme: () => cards.forEach((c) => c.api.theme?.()), refreshRuns, restore,
     destroy() { cards.forEach((c) => c.api.destroy?.()); rv.remove(); },
   };
