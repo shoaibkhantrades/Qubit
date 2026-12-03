@@ -88,6 +88,7 @@ Everything below is `import qb`; outside Qubit (no `QB_RUN_DIR`) each call print
 - `qb.data.catalog()` -> `symbol market kind interval first last rows size_mb partial gaps provider` (`gaps` = missing bars); `qb.data.gaps(symbol, interval, market, start, end)` -> `gap_start gap_end missing`; `qb.data.resample(df, "1h", fill="none")` (DataFrame or LazyFrame of klines); `qb.data.verify()` -> `file ok problem`; `qb.data.import_csv(path, symbol, market="spot", interval="1m", ts=None)` (other source/mirror; stored under provider `import`, `load` finds it); `qb.data.remove(symbol, ...)`; `qb.data.root()`.
 - `qb.sql(query, lazy=False, **frames)` -> DataFrame. Polars SQL over keyword frames plus stored datasets by name: `btcusdt_1m` (spot), `um_btcusdt_1m` (futures).
 - `qb.data.synthetic(n=10000, seed=0, freq="1m", start="2020-01-01", price=100, vol=0.6, drift=0)` -> GBM OHLCV in the klines schema (demo, tests, P6 null/permutation tests). NOT real data; say so in outputs.
+- `qb.plot` specs may contain polars Series directly (`{"x": df["ts"], "y": df["close"]}`); they are converted to numpy before LOD/JSON.
 - Examples: `workspace/examples/data_demo.py`. Typical research code: `df = qb.load("BTCUSDT", "1h", start="2021-01-01")`; plot <= 5k candles, longer series as `scattergl` lines (LOD).
 
 ## Data layer (Phase 3)

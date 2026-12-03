@@ -317,3 +317,12 @@ def test_qb_outside_qubit_is_lazy_and_works(tmp_path):
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, env={**__import__("os").environ, "QUBIT_DATA": str(tmp_path), "PYTHONPATH": str(root)})
     assert r.returncode == 0, r.stderr
     assert "25%" in r.stdout and str(tmp_path) in r.stdout
+
+
+def test_plot_spec_accepts_polars_series(srv):
+    import importlib, json
+    show = importlib.import_module("qb.show")  # `qb.show` the attribute is the show() function
+    df = qb.data.synthetic(50, freq="1h")
+    spec = show._json(show._poly({"data": [{"type": "candlestick", "x": df["ts"], "open": df["open"], "close": [df["close"]]}]}))
+    out = json.loads(json.dumps(spec, allow_nan=False))
+    assert len(out["data"][0]["x"]) == 50 and out["data"][0]["x"][0].startswith("2020-01-01") and out["data"][0]["open"][0] == df["open"][0]

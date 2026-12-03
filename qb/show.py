@@ -33,6 +33,18 @@ def _np(a: np.ndarray):
     return out
 
 
+def _poly(o):
+    """Polars Series anywhere inside a plot spec -> numpy (tz-aware datetimes become UTC datetime64), so specs can use df["col"] directly."""
+    if isinstance(o, dict):
+        return {k: _poly(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_poly(v) for v in o]
+    if type(o).__module__.startswith("polars") and hasattr(o, "to_numpy") and hasattr(o, "dtype"):
+        tz = getattr(o.dtype, "time_zone", None)
+        return (o.dt.replace_time_zone(None) if tz else o).to_numpy()
+    return o
+
+
 def _json(o):
     """Recursively make a Plotly spec JSON-safe (numpy, datetime, to_plotly_json objects)."""
     if isinstance(o, np.ndarray):
@@ -211,6 +223,7 @@ def show(obj, title=None, tab=None, id=None, kind=None, **opts):
         return _emit(it)
     if kind == "plot":
         full = {}
+        obj = _poly(obj)
         obj, ds = downsample(obj, int(opts.get("max_points", 200_000)), full)
         if ds:
             opts["downsampled"] = ds
