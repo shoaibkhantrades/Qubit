@@ -101,6 +101,21 @@ try:
         assert get("/static/popout.html").status == 200 and get("/static/ui.js").status == 200
     finally:
         call("DELETE", "/api/file?path=_smoke_lod.py")
+    call("PUT", "/api/file", {"path": "_smoke_data.py", "content": "import qb\nd = qb.data.synthetic(2000, seed=1)\nh = qb.data.resample(d, '1h')\nqb.table(h, title='h')\nqb.plot({'data': [{'type': 'candlestick', 'x': h['ts'].to_numpy(), 'open': h['open'], 'high': h['high'], 'low': h['low'], 'close': h['close']}]}, title='c')\n"})
+    try:  # Phase 3: qb.data works inside a run (lazy import, synthetic path, no network) and results reach the viewer
+        with connect(f"ws://{base[len('http://'):]}/ws?token={token}") as ws:
+            ws.send(json.dumps({"type": "run", "path": "_smoke_data.py"}))
+            kinds = set()
+            while True:
+                m = json.loads(ws.recv(timeout=60))
+                if m["type"] == "result":
+                    kinds.add(m["item"]["kind"])
+                if m["type"] == "exit":
+                    assert m["code"] == 0, m
+                    break
+        assert {"table", "plot"} <= kinds, kinds
+    finally:
+        call("DELETE", "/api/file?path=_smoke_data.py")
     assert get("/static/results.js").status == 200
     print("smoke OK")
 finally:

@@ -2,7 +2,7 @@
 import asyncio, atexit, codecs, os, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 
-from . import ROOT
+from . import DATA, ROOT
 from .results import RunStore, error_item, follow
 
 WIN = os.name == "nt"
@@ -30,7 +30,7 @@ class Runner:
         run_id, run_dir = self.runs.new(rel)
         self.run_id, err = run_id, ""  # persistent .qubit/runs/<id>/ = QB_RUN_DIR (meta.json, items.jsonl, data/)
         env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1",
-               "FORCE_COLOR": "1", "QB_RUN_DIR": str(run_dir),
+               "FORCE_COLOR": "1", "QB_RUN_DIR": str(run_dir), "QB_DATA_DIR": str(DATA),
                "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")]))}
         kw = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if WIN
               else {"start_new_session": True})  # own process group => killable as a tree

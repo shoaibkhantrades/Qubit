@@ -15,10 +15,10 @@ Browser UI (Monaco + xterm console + Results panel) <-WebSocket-> FastAPI server
 
 ```
 qubit/    server.py runner.py results.py assets.py cli.py paths.py   (platform code)
-qb/       user-facing library (import qb); show.py = result protocol (research code)
+qb/       user-facing library (import qb); show.py = result protocol; data/ = crypto data layer (binance.py store.py fetch.py sample.py)
 frontend/ index.html app.css app.js ui.js results.js popout.html popout.js
 config/   assets.json (pinned libs), assets.lock.json (sha512, committed)
-workspace/  user code; only examples/ is tracked
+workspace/  user code; only examples/ is tracked      data/  Parquet data root (gitignored, outside workspace/)
 tests/    pytest + smoke.py (CI)      .qubit/  vendor + runtime data (gitignored)
 ```
 
@@ -49,7 +49,7 @@ Files: `frontend/index.html` (static shell), `app.css` (tokens + components), `a
 ## Run protocol
 
 Env for the child: `PYTHONUNBUFFERED=1`, `PYTHONIOENCODING=utf-8`, `PYTHONUTF8=1`, `FORCE_COLOR=1`, `QB_RUN_DIR=.qubit/runs/<run_id>/`
-(persistent; the last 30 runs are kept, older ones pruned when a run finishes), `PYTHONPATH` includes the project root.
+(persistent; the last 30 runs are kept, older ones pruned when a run finishes), `QB_DATA_DIR=<data root>` (`QUBIT_DATA` or `<repo>/data`), `PYTHONPATH` includes the project root.
 
 Run folder: `meta.json` (id, path, started, seconds, code, stopped), `items.jsonl`, `data/<n>.<ext>`. Child (`qb/show.py`): write the payload to `data/<n>.<ext>` via tmp file + `os.replace`, THEN append one complete JSON line to `items.jsonl` (single write + flush). Server (`results.follow`): polls `items.jsonl` every ~100 ms, parses only newline-terminated lines, forwards each as `result` (kind `clear` becomes `{type:"clear"}`), drains once more after the child exits so no item is lost before `exit`. Item: `{n, kind: text|metrics|table|plot|html|image, id?, title?, tab?, opts?, ...}`; `text`/`metrics` are inline (`text`, `metrics:[{label,value,delta?,color?}]`), the others carry `file` (+ `rows`, `columns:[{name,dtype}]` for tables) and are fetched over REST. Run ids are `[0-9]{1,9}`, item numbers integers, data file names must match `<n>.<ext>` from a fixed list.
 
@@ -80,6 +80,26 @@ Everything below is `import qb`; outside Qubit (no `QB_RUN_DIR`) each call print
 - Tables are stored as Parquet and paged server-side: pass the full DataFrame, never pre-truncate. `html` is untrusted and sandboxed (scripts allowed, no network/token access), so inline any JS library it needs.
 - Example: `workspace/examples/results_demo.py`.
 
+### Data API (Phase 3, `qb.data`; `qb.load/pull/update/sql` are shortcuts; `import qb` stays fast, polars loads on first use)
+
+- `qb.load(symbol, interval="1m", market="spot", start=None, end=None, kind="klines", lazy=False, columns=None, fill="none", provider=None)` -> polars DataFrame/LazyFrame. `start` inclusive, `end` exclusive (`"2020-01-01"`, `"2020-01"`, date, datetime; UTC). Reads only the month files in range. `interval` 5m/15m/1h/4h/1d/1w/1M is derived from stored 1m (do not pull other intervals). `fill="ffill"` creates missing bars (OHLC = previous close, volume 0), default leaves them out. `columns=[..]` keeps `ts` always. Raises `qb.data.binance.DataError` with a fix hint when nothing is stored.
+- `qb.pull(symbols, interval="1m", market="spot", kinds=("klines",), start=None, end=None, workers=6, dry_run=False, progress=None)` -> summary dict `{files, rows, skipped, failed, seconds}` (dry_run: `{files, mb, skipped, datasets}`). Month-granular, resumable, parallel, shows a live `qb.progress` card (id `pull`). `qb.update(symbols=None, ...)` fetches new months/days of everything stored.
+- `qb.data.symbols(market="spot", quote="USDT", include_delisted=True, exclude_leveraged=True, ranges=False, refresh=False)` -> `symbol, first_month, last_month, listed` (first/last only with `ranges=True`). Delisted symbols are included on purpose (survivorship bias).
+- `qb.data.catalog()` -> `symbol market kind interval first last rows size_mb partial gaps provider` (`gaps` = missing bars); `qb.data.gaps(symbol, interval, market, start, end)` -> `gap_start gap_end missing`; `qb.data.resample(df, "1h", fill="none")` (DataFrame or LazyFrame of klines); `qb.data.verify()` -> `file ok problem`; `qb.data.import_csv(path, symbol, market="spot", interval="1m", ts=None)` (other source/mirror; stored under provider `import`, `load` finds it); `qb.data.remove(symbol, ...)`; `qb.data.root()`.
+- `qb.sql(query, lazy=False, **frames)` -> DataFrame. Polars SQL over keyword frames plus stored datasets by name: `btcusdt_1m` (spot), `um_btcusdt_1m` (futures).
+- `qb.data.synthetic(n=10000, seed=0, freq="1m", start="2020-01-01", price=100, vol=0.6, drift=0)` -> GBM OHLCV in the klines schema (demo, tests, P6 null/permutation tests). NOT real data; say so in outputs.
+- Examples: `workspace/examples/data_demo.py`. Typical research code: `df = qb.load("BTCUSDT", "1h", start="2021-01-01")`; plot <= 5k candles, longer series as `scattergl` lines (LOD).
+
+## Data layer (Phase 3)
+
+Provider: `data.binance.vision` only (public files, no API key). NEVER call `api.binance.com`. Other providers (Dukascopy, Bybit, ...) = one more `REGISTRY` entry/module in `qb/data/`. `QUBIT_MIRROR=<base url>` replaces both the file host and the listing host; `QUBIT_SKIP_CHECKSUM=1` accepts files without `.CHECKSUM` (mirrors). No new Python dependency (stdlib `urllib zipfile hashlib concurrent.futures xml.etree` + numpy + polars; no pandas/pyarrow/duckdb/requests). Behind a proxy `HTTPS_PROXY` is honoured; blocked network: `qubit data doctor`, then VPN/proxy/mirror/`import_csv`.
+
+- **Layout**: `<root>/<provider>/<market>/<kind>/<interval>/<SYMBOL>/<YYYY-MM>.parquet` + `_catalog.json` (per file: rows, first/last ts ms, partial, bytes, parquet sha256, zip_sha256, source url, ingested_at, bad_ohlc, days). Root = `$QB_DATA_DIR` (runner) > `$QUBIT_DATA` > `<repo>/data`. `<provider>` = `binance` or `import`; `<market>` = `spot|um|cm`; interval folder is `1m` for klines and `all` for funding/metrics. Parquet zstd; tmp + `os.replace` (retried on Windows PermissionError). Finished months are immutable; a month served only by daily zips is a `partial` file (`days` list) that is merged on update and REPLACED when the monthly zip appears. One process writes at a time (in-process lock only).
+- **Schema** (klines): `ts` Datetime[ms, UTC] = bar OPEN time, `open high low close volume quote_volume taker_buy_volume taker_buy_quote_volume` Float64, `trades` Int64; sorted, unique ts; `close_time`/`ignore` dropped. OHLC violations are counted (`bad_ohlc`, shown by `verify`), data is never altered. funding: `ts funding_rate [funding_interval_hours]` (um|cm). metrics (um, daily files only): `ts` + the file's numeric columns (open interest, long/short ratios).
+- **Intervals**: only `1m` is downloaded. Others derive with `group_by_dynamic` (first/max/min/last/sum, closed left, label left, UTC epoch-aligned, weeks start Monday). A minute with no trade has no row and is not invented. The last derived bar can be incomplete if data ends mid-window.
+- **Safety**: symbol/market/kind/interval/period go through a strict regex whitelist (`binance.check`) before any URL or path; zips are read in memory (one member, 1 GB cap, never extracted); a file whose sha256 differs from `.CHECKSUM` (or has none) is rejected and never stored.
+- **Source facts (from github.com/binance/binance-public-data, NOT verified against the live site by the author; fix in `REGISTRY`/parse helpers if `qubit data doctor` or a real pull disagrees)**: URL `https://data.binance.vision/data/<spot|futures/um|futures/cm>/<monthly|daily>/<kind>/<SYMBOL>/[<interval>/]<SYMBOL>-<interval>-<YYYY-MM[-DD]>.zip` + `.zip.CHECKSUM` (`<sha256>  <file>`); listing = S3 XML at `https://s3-ap-northeast-1.amazonaws.com/data.binance.vision?delimiter=/&prefix=...` (`Contents/Key/Size`, `CommonPrefixes`, `IsTruncated`, `NextMarker`, 1000 per page); klines CSV columns `open_time open high low close volume close_time quote_volume count taker_buy_volume taker_buy_quote_volume ignore`, header present or absent (auto), spot timestamps are microseconds from 2025-01-01 (auto by magnitude). Unverified: funding columns `calc_time funding_interval_hours last_funding_rate` (header-driven, older files lack the middle one), metrics only daily with `create_time` as a datetime string (parsed tolerantly), `listed` heuristic (symbol still has daily files), exact month availability per symbol.
+
 ## Assets (frontend libraries)
 
 Add a line to `config/assets.json`: `"pkg": {"version": "<exact>", "extract": ["<tarball sub-paths>"]}`. `qubit assets` fetches
@@ -89,7 +109,7 @@ Current: plotly.js-dist-min 2.35.2 (`plotly.min.js`, UMD, loaded before the Mona
 
 ## Rules for future code
 
-- Minimal code: dense modules, no boilerplate, no placeholder files, no new Python dependency without a strong reason (now: fastapi, uvicorn, websockets, numpy, polars; no pandas/pyarrow/plotly).
+- Minimal code: dense modules, no boilerplate, no placeholder files, no new Python dependency without a strong reason (now: fastapi, uvicorn, websockets, numpy, polars, tzdata on Windows only; no pandas/pyarrow/duckdb/requests/plotly). Data lives in the data root (`QUBIT_DATA`), never in `workspace/`; no `api.binance.com`.
 - No Node, no CDN, no build step. Must work offline after install.
 - Cross-platform first: Windows paths, LF/CRLF (.bat/.ps1 are CRLF), process-tree kill, UTF-8 console, ASCII-only .ps1/.bat.
 - Security rules above are not optional. Never read/write outside `workspace/`.
@@ -97,7 +117,7 @@ Current: plotly.js-dist-min 2.35.2 (`plotly.min.js`, UMD, loaded before the Mona
 
 ## Roadmap
 
-P1 walking skeleton (done) | P2 result protocol + viewer (done) | P2.5 viewer hardening (done) | P2.6 advanced output (Tier A done) | P3 crypto data (Binance Vision, Parquet/DuckDB/Polars) |
+P1 walking skeleton (done) | P2 result protocol + viewer (done) | P2.5 viewer hardening (done) | P2.6 advanced output (Tier A done) | P3 crypto data (Binance Vision -> Parquet/Polars; done, needs real-network verification) |
 P4 research library (monthly/yearly tables, backtest) | P5 chart registry (100+ charts, Plotly/ECharts/D3) |
 P6 optimization + edge verification | P7 editor power (Problems/Ruff, autocomplete, terminal, cells) |
 P8 exotic charts + studio mode | P9 CI/docs/v1.0.

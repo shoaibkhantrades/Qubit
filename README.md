@@ -29,7 +29,7 @@ Open `examples/hello.py`, press **Run** (Ctrl+Enter). **Stop** kills the whole p
 
 ## Commands
 
-`uv run qubit start | doctor | update | assets | version`
+`uv run qubit start | doctor | update | assets | version | data doctor|pull|update|list|verify|symbols|rm`
 (on Windows, `uv run python -m qubit update` avoids a locked `qubit.exe` during updates.)
 
 ## Layout

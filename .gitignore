@@ -10,3 +10,4 @@ dist/
 workspace/*
 !workspace/.gitkeep
 !workspace/examples/
+data/
