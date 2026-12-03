@@ -190,9 +190,9 @@ def test_dry_run_resume_and_404_month(srv):
     r = qb.pull("BTCUSDT", start="2024-01", end="2024-02", dry_run=True)
     assert r["files"] == 2 and r["mb"] >= 0 and r["datasets"][0]["first"] == "2024-01" and not list(store.root().rglob("*.parquet"))
     assert qb.pull("BTCUSDT", start="2024-01", end="2024-02")["rows"] == 15
-    n = srv.hits[kkey(0, "2024-01")]
-    r = qb.pull("BTCUSDT", start="2024-01", end="2024-02")  # resume: nothing re-downloaded
-    assert r["files"] == 0 and r["skipped"] == 2 and srv.hits[kkey(0, "2024-01")] == n
+    n, lists = srv.hits[kkey(0, "2024-01")], srv.hits["/"]
+    r = qb.pull("BTCUSDT", start="2024-01", end="2024-02")  # resume: nothing re-downloaded, and no listing request either
+    assert r["files"] == 0 and r["skipped"] == 2 and srv.hits[kkey(0, "2024-01")] == n and srv.hits["/"] == lists
     srv.add(kkey(0, "2024-03"), kcsv(T0, [0]))  # listed, then vanishes -> one failure, the rest is fine
     del srv.files[kkey(0, "2024-03")]
     srv.add(kkey(0, "2024-04"), kcsv(T0 + 91 * 86400000, [0]))
