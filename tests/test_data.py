@@ -147,6 +147,7 @@ def test_whitelist_and_traversal(srv):
     for fn in (lambda: qb.load("../../x"), lambda: qb.pull("..\\x"), lambda: qb.data.remove("a/b")):
         with pytest.raises(ValueError):
             fn()
+    assert bn.check("币安人生USDT") and bn.file_url("spot", "klines", "monthly", "币安人生USDT", "1m", "2024-01").isascii()  # CJK symbols exist
     with pytest.raises(ValueError):
         bn.check(symbol="BTCUSDT", market="spot", kind="funding")  # funding is futures only
 
