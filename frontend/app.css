@@ -94,6 +94,7 @@ body.dragging{user-select:none}
 .row.sel::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--accent)}
 #tree:not(:focus-within) .row.sel::before{opacity:.5}
 .row .nm{flex:1;overflow:hidden;text-overflow:ellipsis}
+.row.cut{opacity:.5}.row.drop{background-color:var(--sel);outline:1px solid var(--accent);outline-offset:-1px}#tree.drop{outline:1px solid var(--accent);outline-offset:-2px}
 .row.edit{cursor:default}.row.edit:hover{background-color:transparent}
 .rin{flex:1;min-width:0;height:20px;padding:0 6px;font:13px var(--ui);background:var(--ink);color:var(--text);border:1px solid var(--accent);border-radius:var(--r1);outline:0}
 .row .chev{width:12px;height:12px;color:var(--dim);transition:transform .12s}.row .chev svg{width:12px;height:12px}.row.open .chev{transform:rotate(90deg)}
@@ -143,9 +144,9 @@ body.dragging{user-select:none}
 #ctx{position:fixed;z-index:40;min-width:196px;padding:4px;animation:pop .1s ease-out}
 #ctx button{display:flex;align-items:center;gap:8px;width:100%;height:28px;padding:0 8px;border-radius:var(--r1);text-align:left}
 #ctx button:hover,#ctx button:focus-visible{background:var(--hover);outline:0}#ctx .bad{color:var(--loss)}
-#ctx kbd{margin-left:auto;border:0;background:none;padding:0}
+#ctx kbd{margin-left:auto;border:0;background:none;padding:0}#ctx hr{height:1px;margin:4px 2px;border:0;background:var(--line2)}
 dialog{width:min(400px,92vw);padding:0;color:var(--text)}dialog[open]{animation:pop .14s ease-out}dialog::backdrop{background:var(--scrim)}
-dialog form{display:grid;gap:10px;padding:18px 18px 14px}dialog h2{margin:0;font:700 16px var(--head)}dialog p{margin:0;color:var(--dim);overflow-wrap:anywhere}
+dialog form{display:grid;gap:10px;padding:18px 18px 14px}dialog h2{margin:0;font:700 16px var(--head)}dialog p{margin:0;color:var(--dim);overflow-wrap:anywhere;white-space:pre-line}
 dialog input{height:32px;padding:0 10px;font:13px var(--mono);background:var(--ink);border:1px solid var(--line2);border-radius:var(--r1)}
 dialog input:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .btns{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}

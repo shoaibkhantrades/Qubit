@@ -26,8 +26,8 @@
   </header>
   <main id="main">
     <aside id="explorer" aria-label="Explorer">
-      <div class="bar"><span>Explorer</span><span class="acts"><button id="new-file" class="ib" title="New file (Alt+N)" aria-label="New file"><i data-i="file-plus"></i></button><button id="new-dir" class="ib" title="New folder (Alt+Shift+N)" aria-label="New folder"><i data-i="folder-plus"></i></button></span></div>
-      <div id="tree" role="tree" tabindex="0" aria-label="Workspace files"></div>
+      <div class="bar"><span>Explorer</span><span class="acts"><button id="new-file" class="ib" title="New file (Alt+N)" aria-label="New file"><i data-i="file-plus"></i></button><button id="new-dir" class="ib" title="New folder (Alt+Shift+N)" aria-label="New folder"><i data-i="folder-plus"></i></button><button id="refresh" class="ib" title="Refresh explorer" aria-label="Refresh explorer"><i data-i="refresh"></i></button><button id="collapse" class="ib" title="Collapse all folders" aria-label="Collapse all folders"><i data-i="collapse"></i></button></span></div>
+      <div id="tree" role="tree" aria-multiselectable="true" tabindex="0" aria-label="Workspace files"></div>
     </aside>
     <div class="split v" role="separator" aria-orientation="vertical" aria-label="Resize explorer" tabindex="0" data-var="--explorer-w" data-axis="x" data-sign="1"></div>
     <section id="center">

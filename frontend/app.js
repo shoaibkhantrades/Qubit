@@ -22,7 +22,8 @@ const ICONS = {
   ban: '<circle cx="8" cy="8" r="5.6"/><path d="M4 12 12 4"/>', expand: '<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>', shrink: '<path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5"/>',
   popout: '<path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/>',
   terminal: '<rect x="1.8" y="3" width="12.4" height="10" rx="1.4"/><path d="M4.8 6.6 7 8.2 4.8 9.8M8.6 10.2h2.8"/>', prompt: '<path d="M3 4.5 7 8l-4 3.5M8.5 12h4.5"/>',
-  alert: '<circle cx="8" cy="8" r="5.8"/><path d="M8 4.8v3.6M8 10.9v.1"/>', check: '<circle cx="8" cy="8" r="5.8"/><path d="m5.4 8.2 1.8 1.8 3.4-3.6"/>',
+  refresh: '<path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3"/>', collapse: '<path d="M4 2.5l4 4 4-4M4 13.5l4-4 4 4"/>', cut: '<circle cx="4.5" cy="11.5" r="1.8"/><circle cx="11.5" cy="11.5" r="1.8"/><path d="M5.8 10.2 12 2.5M10.2 10.2 4 2.5"/>',
+  paste: '<rect x="3" y="3" width="10" height="11" rx="1.4"/><path d="M6 3V2h4v1M6 7h4M6 10h4"/>', alert: '<circle cx="8" cy="8" r="5.8"/><path d="M8 4.8v3.6M8 10.9v.1"/>', check: '<circle cx="8" cy="8" r="5.8"/><path d="m5.4 8.2 1.8 1.8 3.4-3.6"/>',
 };
 const ic = (n, cls = '') => h('span', { className: 'ic ' + cls, innerHTML: `<svg viewBox="0 0 16 16" aria-hidden="true">${ICONS[n]}</svg>` });
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl', ALT = MOD === '⌘' ? '⌥' : 'Alt';
@@ -66,14 +67,15 @@ const ctx = $('#ctx'); let ctxBack = null;
 function closeMenu(back) { if (ctx.hidden) return; ctx.hidden = true; if (back) ctxBack?.focus(); }
 function menu(x, y, items) { // items: [icon, label, shortcut, fn, danger?]
   ctxBack = document.activeElement;
-  ctx.replaceChildren(...items.map(([i, label, k, fn, bad]) => h('button', { role: 'menuitem', className: bad ? 'bad' : '', onclick: () => { closeMenu(); fn(); } }, ic(i), label, h('kbd', { textContent: k || '' }))));
+  items = items.filter((it, i, a) => it || (i && a[i - 1] && i < a.length - 1)); // null = separator; no leading/trailing/double ones
+  ctx.replaceChildren(...items.map((it) => { if (!it) return h('hr'); const [i, label, k, fn, bad] = it; return h('button', { role: 'menuitem', className: bad ? 'bad' : '', onclick: () => { closeMenu(); fn(); } }, ic(i), label, h('kbd', { textContent: k || '' })); }));
   ctx.hidden = false;
   const r = ctx.getBoundingClientRect();
   ctx.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + 'px'; ctx.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + 'px';
   ctx.firstChild.focus();
 }
 ctx.onkeydown = (e) => {
-  const bs = [...ctx.children], i = bs.indexOf(document.activeElement);
+  const bs = [...ctx.querySelectorAll('button')], i = bs.indexOf(document.activeElement);
   if (e.key === 'Escape') { e.preventDefault(); closeMenu(true); } else if (e.key === 'Tab') { e.preventDefault(); closeMenu(true); }
   else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); bs[(i + (e.key === 'ArrowDown' ? 1 : bs.length - 1)) % bs.length].focus(); }
 };
@@ -191,7 +193,9 @@ applyTheme(root.dataset.theme);
 // ---- tabs / files ----
 const tabs = new Map(); // path -> {path, model, savedVer, dirty, view}
 let active = null, sel = { path: '', dir: true }, nodes = [], flat = [], loaded = false;
-const expanded = new Set(['examples']);
+let picked = new Set(), anchor = '', clip = null; // explorer multi-selection, range anchor, clipboard {mode:'copy'|'cut', paths}
+const expanded = new Set((() => { try { return JSON.parse(localStorage.getItem('qubit.expanded')) || ['examples']; } catch { return ['examples']; } })());
+let savedX = '';
 const dirname = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
 const join = (d, n) => (d ? d + '/' + n : n);
 const under = (p, base) => p === base || p.startsWith(base + '/');
@@ -220,7 +224,7 @@ function activate(path) {
   if (t?.view) editor.restoreViewState(t.view);
   $('#empty').hidden = !!t; $('#crumb').textContent = t ? 'workspace  ›  ' + path.replaceAll('/', '  ›  ') : '';
   $('#st-lang').textContent = t ? LANG_NAME[t.model.getLanguageId()] : ''; if (!t) $('#st-pos').textContent = '';
-  if (t) { sel = { path, dir: false }; for (let d = dirname(path); d; d = dirname(d)) expanded.add(d); editor.focus(); }
+  if (t) { setSel(path, false); for (let d = dirname(path); d; d = dirname(d)) expanded.add(d); editor.focus(); }
   drawTabs(); renderTree();
   $('#tabs .on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
@@ -261,8 +265,26 @@ function inputEl() { // the in-tree name box; Enter commits, Esc cancels, blur c
   inp.oninput = () => { e.value = inp.value; };
   inp.onkeydown = (ev) => { ev.stopPropagation(); if (ev.key === 'Enter') { ev.preventDefault(); commit(); } else if (ev.key === 'Escape') { ev.preventDefault(); cancelEdit(); } };
   inp.onblur = () => { if (!rendering) commit(true); };
-  for (const t of ['click', 'dblclick', 'pointerdown', 'contextmenu']) inp.addEventListener(t, (ev) => ev.stopPropagation());
+  for (const t of ['click', 'dblclick', 'pointerdown', 'contextmenu', 'dragstart']) inp.addEventListener(t, (ev) => ev.stopPropagation());
   return inp;
+}
+// selection: `sel` = focused item (also the target for New file/folder/Paste), `picked` = all selected paths, `anchor` = start of a Shift range
+function setSel(path, dir) { sel = { path, dir }; picked = new Set(path ? [path] : []); anchor = path; }
+function pick(n, how) {
+  if (how === 'range' && anchor) {
+    const a = flat.findIndex((m) => m.path === anchor), b = flat.findIndex((m) => m.path === n.path);
+    if (a >= 0 && b >= 0) picked = new Set(flat.slice(Math.min(a, b), Math.max(a, b) + 1).map((m) => m.path));
+  } else if (how === 'add') { picked.has(n.path) ? picked.delete(n.path) : picked.add(n.path); anchor = n.path; }
+  sel = { path: n.path, dir: n.dir };
+}
+const find = (p, list = nodes) => { for (const n of list) { if (n.path === p) return n; if (n.dir && under(p, n.path)) { const r = find(p, n.children); if (r) return r; } } };
+const kids = (dir) => (dir ? find(dir)?.children : nodes) || [];
+const roots = (ps) => ps.filter((p) => !ps.some((q) => q !== p && under(p, q))); // a folder and its children selected -> just the folder
+const has = (dir, name, used) => used?.has(name.toLowerCase()) || kids(dir).some((m) => m.name.toLowerCase() === name.toLowerCase());
+function uniqueName(dir, name, used) { // "a.py" -> "a copy.py" -> "a copy 2.py" (like VS Code)
+  if (!has(dir, name, used)) return name;
+  const i = name.lastIndexOf('.'), stem = i > 0 ? name.slice(0, i) : name, x = i > 0 ? name.slice(i) : '';
+  for (let k = 1; ; k++) { const c = `${stem} copy${k > 1 ? ' ' + k : ''}${x}`; if (!has(dir, c, used)) return c; }
 }
 function draw(list, el, d, parent) {
   if (editing?.mode === 'new' && editing.parent === parent) { // new-item row sits at the top of its folder
@@ -270,13 +292,16 @@ function draw(list, el, d, parent) {
     row.style.setProperty('--d', d); el.append(row);
   }
   for (const n of list) {
-    const open = n.dir && expanded.has(n.path), id = 'row-' + flat.length, renaming = editing?.mode === 'rename' && editing.node.path === n.path;
-    const row = h('div', { id, className: 'row' + (open ? ' open' : '') + (sel.path === n.path ? ' sel' : '') + (renaming ? ' edit' : ''), title: n.path, role: 'treeitem', ariaSelected: sel.path === n.path, ariaLevel: d + 1 },
+    const open = n.dir && expanded.has(n.path), id = 'row-' + flat.length, renaming = editing?.mode === 'rename' && editing.node.path === n.path, on = picked.has(n.path);
+    const row = h('div', { id, className: 'row' + (open ? ' open' : '') + (on ? ' sel' : '') + (renaming ? ' edit' : '') + (clip?.mode === 'cut' && clip.paths.some((p) => under(n.path, p)) ? ' cut' : ''), title: n.path, role: 'treeitem', ariaSelected: on, ariaLevel: d + 1, draggable: !renaming },
       n.dir ? ic('chev', 'chev') : h('span', { className: 'chev' }), fileIcon(n), renaming ? inputEl() : h('span', { className: 'nm', textContent: n.name }));
     if (n.dir) row.setAttribute('aria-expanded', open);
     row.style.setProperty('--d', d);
-    row.onclick = () => { sel = { path: n.path, dir: n.dir }; if (n.dir) toggle(n); else { renderTree(); openFile(n.path); } };
-    row.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); sel = { path: n.path, dir: n.dir }; renderTree(); nodeMenu(n, e.clientX, e.clientY); };
+    row.onclick = (e) => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey) { pick(n, e.shiftKey ? 'range' : 'add'); renderTree(); return; }
+      setSel(n.path, n.dir); if (n.dir) toggle(n); else { renderTree(); openFile(n.path); }
+    };
+    row.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); if (picked.has(n.path)) sel = { path: n.path, dir: n.dir }; else setSel(n.path, n.dir); renderTree(); nodeMenu(n, e.clientX, e.clientY); };
     flat.push(n); el.append(row);
     if (open) draw(n.children, el, d + 1, n.path);
   }
@@ -291,9 +316,20 @@ function renderTree() {
     if (editing.fresh) { inp.setSelectionRange(...editing.range); editing.fresh = false; inp.closest('.row').scrollIntoView({ block: 'nearest' }); } else inp.setSelectionRange(inp.value.length, inp.value.length);
   } else if (i >= 0) { t.setAttribute('aria-activedescendant', 'row-' + i); $('#row-' + i).scrollIntoView({ block: 'nearest' }); } else t.removeAttribute('aria-activedescendant');
   rendering = false;
+  const x = JSON.stringify([...expanded]); if (x !== savedX) { savedX = x; try { localStorage.setItem('qubit.expanded', x); } catch { /* storage blocked */ } }
 }
 function startEdit(e) { editing = { ...e, fresh: true, busy: false }; if (e.parent) expanded.add(e.parent); renderTree(); }
 function cancelEdit() { if (!editing) return; editing = null; renderTree(); $('#tree').focus(); }
+// tabs follow a rename/move: same Monaco model, new path (unsaved edits survive)
+function retarget(src, dst) {
+  const old = [...tabs.values()]; tabs.clear();
+  for (const t of old) { if (under(t.path, src)) { t.path = dst + t.path.slice(src.length); monaco.editor.setModelLanguage(t.model, langOf(t.path)); } tabs.set(t.path, t); }
+  if (active && under(active, src)) active = dst + active.slice(src.length);
+  const t = tabs.get(active); drawTabs();
+  if (t) { $('#crumb').textContent = 'workspace  ›  ' + active.replaceAll('/', '  ›  '); $('#st-lang').textContent = LANG_NAME[t.model.getLanguageId()]; }
+  for (const p of [...expanded]) if (under(p, src)) { expanded.delete(p); expanded.add(dst + p.slice(src.length)); } // folder keeps its open/closed state
+  if (clip) clip.paths = clip.paths.map((p) => (under(p, src) ? dst + p.slice(src.length) : p));
+}
 async function commit(fromBlur) {
   const e = editing; if (!e || e.busy) return;
   const name = e.value.trim();
@@ -304,15 +340,12 @@ async function commit(fromBlur) {
       const path = join(e.parent, name);
       await api('/api/create', 'POST', { path, dir: e.dir });
       editing = null; if (e.dir) expanded.add(path);
-      await loadTree(); if (e.dir) $('#tree').focus(); else openFile(path);
+      setSel(path, e.dir); await loadTree(); if (e.dir) $('#tree').focus(); else openFile(path);
     } else {
-      const n = e.node, dst = join(dirname(n.path), name), was = active;
-      await saveAll();
+      const n = e.node, dst = join(dirname(n.path), name);
       await api('/api/rename', 'POST', { src: n.path, dst });
-      editing = null;
-      for (const p of [...tabs.keys()]) if (under(p, n.path)) closeTab(p, true);
+      editing = null; retarget(n.path, dst); setSel(dst, n.dir);
       await loadTree(); $('#tree').focus();
-      if (was && under(was, n.path)) openFile(dst + was.slice(n.path.length));
     }
   } catch (err) { // keep the box open so the name can be fixed (blur just gives up)
     toast(err.message); if (editing === e) { e.busy = false; if (fromBlur) cancelEdit(); else $('#tree .rin')?.focus(); }
@@ -321,32 +354,106 @@ async function commit(fromBlur) {
 const toggle = (n) => { expanded.has(n.path) ? expanded.delete(n.path) : expanded.add(n.path); renderTree(); };
 const loadTree = guard(async () => { nodes = await api('/api/tree'); loaded = true; renderTree(); });
 const parentDir = () => (sel.dir ? sel.path : dirname(sel.path));
+const targets = () => [...picked];
 const create = (dir) => () => startEdit({ mode: 'new', dir, parent: parentDir(), value: dir ? '' : '.py', range: [0, 0] }); // '.py' pre-filled, caret in front
 const rename = (n) => startEdit({ mode: 'rename', node: n, parent: dirname(n.path), value: n.name, range: [0, !n.dir && n.name.includes('.') ? n.name.lastIndexOf('.') : n.name.length] });
-const remove = guard(async (n) => {
-  if (!(await ask({ title: 'Delete ' + (n.dir ? 'folder' : 'file') + '?', msg: n.path + (n.dir ? ' and everything in it will be deleted.' : ' will be deleted.'), ok: 'Delete', danger: true }))) return;
-  await api('/api/file?path=' + encodeURIComponent(n.path), 'DELETE');
-  for (const p of [...tabs.keys()]) if (under(p, n.path)) closeTab(p, true);
-  if (under(sel.path, n.path)) sel = { path: dirname(n.path), dir: true };
-  await loadTree();
+const remove = guard(async (paths) => {
+  const items = roots(paths).map((p) => find(p)).filter(Boolean); if (!items.length) return;
+  const many = items.length > 1, one = items[0];
+  if (!(await ask({ title: many ? `Delete ${items.length} items?` : 'Delete ' + (one.dir ? 'folder' : 'file') + '?', ok: 'Delete', danger: true,
+    msg: many ? items.slice(0, 6).map((n) => n.path).join('\n') + (items.length > 6 ? `\n+ ${items.length - 6} more` : '') + '\nwill be deleted.' : one.path + (one.dir ? ' and everything in it will be deleted.' : ' will be deleted.') }))) return;
+  const fails = [];
+  for (const n of items) {
+    try { await api('/api/file?path=' + encodeURIComponent(n.path), 'DELETE'); for (const p of [...tabs.keys()]) if (under(p, n.path)) closeTab(p, true); } catch (e) { fails.push(e.message); }
+  }
+  if (clip) clip.paths = clip.paths.filter((p) => !items.some((n) => under(p, n.path)));
+  if (clip && !clip.paths.length) clip = null;
+  setSel(dirname(one.path), true); await loadTree();
+  if (fails.length) toast(fails[0] + (fails.length > 1 ? ` (+${fails.length - 1} more)` : ''));
 });
+// move (cut/drag) or copy (copy/duplicate/Ctrl-drag) items into folder `dest`; name clashes: copy -> "x copy.py", move -> refused, nothing is overwritten
+const transfer = guard(async (paths, dest, copy) => {
+  const items = roots(paths).map((p) => find(p)).filter(Boolean), made = [], fails = [], used = new Set();
+  for (const n of items) {
+    try {
+      if (n.dir && under(dest, n.path)) throw new Error(`Cannot ${copy ? 'copy' : 'move'} ${n.name} into itself`);
+      if (!copy && dirname(n.path) === dest) continue;
+      if (!copy && has(dest, n.name, used)) throw new Error(`${n.name} already exists in ${dest || 'the workspace'}`);
+      const name = copy ? uniqueName(dest, n.name, used) : n.name, dst = join(dest, name);
+      await api(copy ? '/api/copy' : '/api/rename', 'POST', { src: n.path, dst });
+      used.add(name.toLowerCase()); made.push(dst);
+      if (!copy) retarget(n.path, dst);
+    } catch (e) { fails.push(e.message); }
+  }
+  if (made.length) { if (dest) expanded.add(dest); await loadTree(); setSel(made[made.length - 1], !!find(made[made.length - 1])?.dir); picked = new Set(made); renderTree(); }
+  if (fails.length) toast(fails[0] + (fails.length > 1 ? ` (+${fails.length - 1} more)` : ''));
+});
+const setClip = (mode) => { if (!picked.size) return; clip = { mode, paths: roots(targets()) }; renderTree(); toast(`${clip.paths.length > 1 ? clip.paths.length + ' items' : clip.paths[0].split('/').pop()} ${mode === 'cut' ? 'cut' : 'copied'}`, 'info'); };
+const paste = guard(async (dest = parentDir()) => {
+  if (!clip) return toast('Nothing to paste', 'info');
+  const { mode, paths } = clip; if (mode === 'cut') clip = null;
+  await transfer(paths, dest, mode === 'copy');
+});
+const reveal = guard((p) => api('/api/reveal', 'POST', { path: p }));
+const copyPath = (p) => navigator.clipboard.writeText(p).then(() => toast('Path copied', 'ok'), () => toast('Copy failed'));
 const NEW = [['file-plus', 'New file', ALT + '+N', () => create(false)()], ['folder-plus', 'New folder', ALT + '+Shift+N', () => create(true)()]];
-const nodeMenu = (n, x, y) => menu(x, y, [...NEW, ['pencil', 'Rename', 'F2', () => rename(n)], ['trash', 'Delete', 'Del', () => remove(n), true]]);
-$('#tree').oncontextmenu = (e) => { e.preventDefault(); sel = { path: '', dir: true }; renderTree(); menu(e.clientX, e.clientY, NEW); };
-$('#tree').onkeydown = (e) => {
-  const i = flat.findIndex((n) => n.path === sel.path), n = flat[i], go = (j) => { const m = flat[Math.max(0, Math.min(flat.length - 1, j))]; if (m) { sel = { path: m.path, dir: m.dir }; renderTree(); } };
-  const k = e.key; let used = true;
-  if (k === 'ArrowDown') go(i + 1); else if (k === 'ArrowUp') go(i < 0 ? 0 : i - 1);
-  else if (k === 'Home') go(0); else if (k === 'End') go(flat.length - 1);
-  else if (k === 'ArrowRight' && n?.dir && !expanded.has(n.path)) toggle(n);
+const PASTE = (dest) => (clip ? [['paste', 'Paste', MOD + '+V', () => paste(dest)]] : []);
+const nodeMenu = (n, x, y) => {
+  const ts = targets(), many = ts.length > 1, dest = n.dir ? n.path : dirname(n.path);
+  menu(x, y, [...NEW, null, ...(many ? [] : [['folder', 'Reveal in File Explorer', '', () => reveal(n.path)]]), null,
+    ['cut', 'Cut', MOD + '+X', () => setClip('cut')], ['copy', 'Copy', MOD + '+C', () => setClip('copy')], ...PASTE(dest), ...(many ? [] : [['copy', 'Duplicate', '', () => transfer([n.path], dirname(n.path), true)]]), null,
+    ...(many ? [] : [['copy', 'Copy relative path', '', () => copyPath(n.path)], ['pencil', 'Rename', 'F2', () => rename(n)]]),
+    ['trash', many ? `Delete ${ts.length} items` : 'Delete', 'Del', () => remove(ts), true]]);
+};
+const rootMenu = (x, y) => menu(x, y, [...NEW, ...PASTE(''), null, ['folder', 'Reveal workspace in File Explorer', '', () => reveal('')], ['refresh', 'Refresh', '', () => loadTree()], ['collapse', 'Collapse all', '', collapseAll]]);
+function collapseAll() { expanded.clear(); renderTree(); }
+const tree = $('#tree');
+tree.oncontextmenu = (e) => { e.preventDefault(); setSel('', true); renderTree(); rootMenu(e.clientX, e.clientY); };
+let ta = '', taT = 0; // type-ahead: typing letters jumps to the next matching name
+tree.onkeydown = (e) => {
+  const i = flat.findIndex((n) => n.path === sel.path), n = flat[i], k = e.key, kl = k.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+  const go = (j, ext) => { const m = flat[Math.max(0, Math.min(flat.length - 1, j))]; if (!m) return; if (ext) pick(m, 'range'); else setSel(m.path, m.dir); renderTree(); };
+  let used = true;
+  if (k === 'ArrowDown') go(i + 1, e.shiftKey); else if (k === 'ArrowUp') go(i < 0 ? 0 : i - 1, e.shiftKey);
+  else if (k === 'Home') go(0, e.shiftKey); else if (k === 'End') go(flat.length - 1, e.shiftKey);
+  else if (mod && kl === 'a') { picked = new Set(flat.map((m) => m.path)); renderTree(); }
+  else if (mod && kl === 'c') setClip('copy'); else if (mod && kl === 'x') setClip('cut'); else if (mod && kl === 'v') paste();
+  else if (k === 'ArrowRight' && n?.dir) { expanded.has(n.path) ? go(i + 1) : toggle(n); }
   else if (k === 'ArrowLeft' && n) { if (n.dir && expanded.has(n.path)) toggle(n); else if (dirname(n.path)) go(flat.findIndex((m) => m.path === dirname(n.path))); }
   else if ((k === 'Enter' || k === ' ') && n) { n.dir ? toggle(n) : openFile(n.path); }
-  else if (k === 'F2' && n) rename(n); else if (k === 'Delete' && n) remove(n);
-  else if (k === 'ContextMenu' || (k === 'F10' && e.shiftKey)) { const r = ($('#row-' + i) || $('#tree')).getBoundingClientRect(); n ? nodeMenu(n, r.left + 24, r.bottom) : menu(r.left + 24, r.top + 24, NEW); }
-  else used = false;
+  else if (k === 'F2' && n) rename(n); else if (k === 'Delete' && picked.size) remove(targets());
+  else if (k === 'Escape' && (clip || picked.size > 1)) { clip = null; setSel(sel.path, sel.dir); renderTree(); }
+  else if (k === 'ContextMenu' || (k === 'F10' && e.shiftKey)) { const r = ($('#row-' + i) || tree).getBoundingClientRect(); n ? nodeMenu(n, r.left + 24, r.bottom) : rootMenu(r.left + 24, r.top + 24); }
+  else if (k.length === 1 && !mod && !e.altKey && k !== ' ') {
+    ta += kl; clearTimeout(taT); taT = setTimeout(() => { ta = ''; }, 800);
+    const hit = (from) => flat.findIndex((m, x) => x >= from && m.name.toLowerCase().startsWith(ta)), j = hit(ta.length > 1 ? Math.max(i, 0) : i + 1);
+    const to = j >= 0 ? j : hit(0); if (to >= 0) go(to);
+  } else used = false;
   if (used) e.preventDefault();
 };
-$('#new-file').onclick = create(false); $('#new-dir').onclick = create(true);
+// drag & drop inside the tree: move (copy with Ctrl/Alt); hover a closed folder to open it; drop on empty space = workspace root
+const MIME = 'application/x-qubit-paths';
+let drag = null, hoverP = null, hoverT = 0;
+const rowNode = (el) => { const r = el?.closest?.('.row'); return r?.id ? flat[+r.id.slice(4)] : null; };
+const dropDir = (n) => (n ? (n.dir ? n.path : dirname(n.path)) : '');
+const clearDrop = () => { clearTimeout(hoverT); hoverP = null; tree.classList.remove('drop'); tree.querySelector('.row.drop')?.classList.remove('drop'); };
+function showDrop(dest) { tree.classList.remove('drop'); tree.querySelector('.row.drop')?.classList.remove('drop'); if (!dest) tree.classList.add('drop'); else $('#row-' + flat.findIndex((m) => m.path === dest))?.classList.add('drop'); }
+tree.ondragstart = (e) => {
+  const n = rowNode(e.target); if (!n || editing) return e.preventDefault();
+  if (!picked.has(n.path)) { setSel(n.path, n.dir); for (const r of tree.querySelectorAll('.row')) r.classList.toggle('sel', r === e.target.closest('.row')); } // no re-render: it would cancel the drag
+  drag = roots(targets()); e.dataTransfer.setData(MIME, JSON.stringify(drag)); e.dataTransfer.effectAllowed = 'copyMove';
+};
+tree.ondragover = (e) => {
+  if (!drag || !e.dataTransfer.types.includes(MIME)) return;
+  const n = rowNode(e.target), dest = dropDir(n), copy = e.ctrlKey || e.altKey;
+  if (drag.some((p) => (find(p)?.dir && under(dest, p)) || (!copy && dirname(p) === dest))) { e.dataTransfer.dropEffect = 'none'; clearDrop(); return; }
+  e.preventDefault(); e.dataTransfer.dropEffect = copy ? 'copy' : 'move'; showDrop(dest);
+  if (hoverP !== dest) { hoverP = dest; clearTimeout(hoverT); if (n?.dir && !expanded.has(n.path)) hoverT = setTimeout(() => { expanded.add(n.path); renderTree(); showDrop(dest); }, 700); }
+};
+tree.ondragleave = (e) => { if (!tree.contains(e.relatedTarget)) clearDrop(); };
+tree.ondrop = (e) => { if (!drag) return; e.preventDefault(); const ps = drag, dest = dropDir(rowNode(e.target)); clearDrop(); drag = null; transfer(ps, dest, e.ctrlKey || e.altKey); };
+tree.ondragend = () => { clearDrop(); drag = null; };
+$('#new-file').onclick = create(false); $('#new-dir').onclick = create(true); $('#refresh').onclick = () => loadTree(); $('#collapse').onclick = collapseAll;
 
 // ---- run / stop over WebSocket ----
 const LABEL = { idle: 'Idle', running: 'Running', ok: 'Finished', fail: 'Failed', stopped: 'Stopped', offline: 'Disconnected' };

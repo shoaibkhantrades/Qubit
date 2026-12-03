@@ -57,6 +57,37 @@ def test_create_rename_delete(client):
     assert client.delete("/api/file", headers=H, params={"path": ""}).status_code in (400, 404)
 
 
+def test_rename_move_and_into_itself(client):
+    assert client.post("/api/create", headers=H, json={"path": "a/b", "dir": True}).status_code == 200
+    assert client.post("/api/rename", headers=H, json={"src": "ok.py", "dst": "a/b/ok.py"}).status_code == 200
+    assert client.post("/api/rename", headers=H, json={"src": "a", "dst": "a/b/a"}).status_code == 400
+    assert client.get("/api/file", headers=H, params={"path": "a/b/ok.py"}).status_code == 200
+
+
+def test_copy_file_and_folder(client):
+    assert client.post("/api/copy", headers=H, json={"src": "ok.py", "dst": "ok copy.py"}).status_code == 200
+    assert client.get("/api/file", headers=H, params={"path": "ok copy.py"}).json()["content"] == "print('from ws')\n"
+    assert client.post("/api/copy", headers=H, json={"src": "ok.py", "dst": "ok copy.py"}).status_code == 409
+    client.put("/api/file", headers=H, json={"path": "d/x.py", "content": "1"})
+    assert client.post("/api/copy", headers=H, json={"src": "d", "dst": "e/d2"}).status_code == 200
+    assert client.get("/api/file", headers=H, params={"path": "e/d2/x.py"}).json()["content"] == "1"
+    assert client.get("/api/file", headers=H, params={"path": "d/x.py"}).status_code == 200  # source untouched
+    assert client.post("/api/copy", headers=H, json={"src": "d", "dst": "d/inner"}).status_code == 400
+    assert client.post("/api/copy", headers=H, json={"src": "nope", "dst": "z"}).status_code == 404
+    assert client.post("/api/copy", headers=H, json={"src": "ok.py", "dst": "../x.py"}).status_code == 400
+
+
+def test_reveal(client, monkeypatch):
+    import qubit.server as srv
+    seen = []
+    monkeypatch.setattr(srv, "reveal", lambda p: seen.append(p))
+    assert client.post("/api/reveal", headers=H, json={"path": "ok.py"}).status_code == 200
+    assert seen and seen[0].name == "ok.py"
+    assert client.post("/api/reveal", headers=H, json={"path": "missing"}).status_code == 404
+    assert client.post("/api/reveal", headers=H, json={"path": "../x"}).status_code == 400
+    assert client.post("/api/reveal", json={"path": "ok.py"}).status_code == 401
+
+
 def test_body_too_large(client):
     r = client.put("/api/file", headers=H, json={"path": "big.txt", "content": "x" * 2_100_000})
     assert r.status_code == 413

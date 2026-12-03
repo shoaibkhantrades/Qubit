@@ -1,5 +1,5 @@
 """Qubit local server: FastAPI + WebSocket. Loopback only; Host/Origin checked; token required."""
-import asyncio, mimetypes, os, secrets, shutil, signal, socket, sys, webbrowser
+import asyncio, mimetypes, os, secrets, shutil, signal, socket, subprocess, sys, webbrowser
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -29,9 +29,24 @@ class CreateBody(BaseModel):
     dir: bool = False
 
 
-class RenameBody(BaseModel):
+class RenameBody(BaseModel):  # also used by /api/copy
     src: str
     dst: str
+
+
+class PathBody(BaseModel):
+    path: str
+
+
+def reveal(p: Path) -> None:
+    """Show a workspace path in the OS file manager (selects it when it is a file)."""
+    if os.name == "nt":
+        cmd = ["explorer", f"/select,{p}"] if p.is_file() else ["explorer", str(p)]
+    elif sys.platform == "darwin":
+        cmd = ["open", "-R", str(p)] if p.is_file() else ["open", str(p)]
+    else:
+        cmd = ["xdg-open", str(p if p.is_dir() else p.parent)]
+    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, frontend: Path = FRONTEND) -> FastAPI:
@@ -148,8 +163,34 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
             raise HTTPException(404, "source not found")
         if d == workspace or (d.exists() and not s.samefile(d)):  # samefile: case-only rename on Windows
             raise HTTPException(409, "destination exists")
+        if s in d.parents:
+            raise HTTPException(400, "cannot move a folder into itself")
         d.parent.mkdir(parents=True, exist_ok=True)
         s.rename(d)
+        return {"ok": True}
+
+    @app.post("/api/copy")
+    def copy(b: RenameBody):
+        s, d = P(b.src), P(b.dst)
+        if s == workspace or not s.exists():
+            raise HTTPException(404, "source not found")
+        if d == workspace or d.exists():
+            raise HTTPException(409, "destination exists")
+        if s == d or s in d.parents:
+            raise HTTPException(400, "cannot copy a folder into itself")
+        d.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(s, d, symlinks=False, ignore=shutil.ignore_patterns("__pycache__", "*.qubit-tmp")) if s.is_dir() else shutil.copy2(s, d)
+        return {"ok": True}
+
+    @app.post("/api/reveal")
+    def reveal_path(b: PathBody):
+        p = P(b.path)
+        if not p.exists():
+            raise HTTPException(404, "not found")
+        try:
+            reveal(p)
+        except OSError:
+            raise HTTPException(500, "cannot open the file manager")
         return {"ok": True}
 
     @app.delete("/api/file")
