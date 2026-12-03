@@ -21,7 +21,7 @@ def _np(a: np.ndarray):
     if a.dtype.kind == "M":
         return a.astype("datetime64[ms]").astype(str).tolist()
     if a.size < 500 or a.dtype.kind not in "iuf":
-        return a.tolist()
+        return _json(a.tolist()) if a.dtype.kind == "f" else a.tolist()  # NaN -> null (json allow_nan=False)
     if a.dtype.kind == "i" and a.dtype.itemsize == 8:  # Plotly has no int64
         a = a.astype("int32") if a.min() >= -2**31 and a.max() < 2**31 else a.astype("float64")
     elif a.dtype.kind == "u" and a.dtype.itemsize == 8:
@@ -194,6 +194,8 @@ def detect(obj) -> str:
 
 def show(obj, title=None, tab=None, id=None, kind=None, **opts):
     """Display obj in the Output panel (stdout when run outside Qubit). Same `id` replaces the earlier item."""
+    if kind is None and hasattr(obj, "__qb_show__"):  # Result objects (qb.perf, qb.backtest, ...) show their own views
+        return obj.__qb_show__(title, tab, id, **opts)
     kind = kind or detect(obj)
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {KINDS}")

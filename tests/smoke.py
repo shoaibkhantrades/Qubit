@@ -116,6 +116,30 @@ try:
         assert {"table", "plot"} <= kinds, kinds
     finally:
         call("DELETE", "/api/file?path=_smoke_data.py")
+    with connect(f"ws://{base[len('http://'):]}/ws?token={token}") as ws:  # Phase 4a: research_demo (synthetic data when nothing is stored) -> auto views in tabs
+        ws.send(json.dumps({"type": "run", "path": "examples/research_demo.py"}))
+        tabs, kinds = set(), set()
+        while True:
+            m = json.loads(ws.recv(timeout=90))
+            if m["type"] == "result":
+                tabs.add(m["item"].get("tab"))
+                kinds.add(m["item"]["kind"])
+            if m["type"] == "exit":
+                assert m["code"] == 0, m
+                break
+        assert {"Overview", "Calendar", "Risk", "Time", "Trades", "Benchmark"} <= tabs and {"metrics", "table", "plot"} <= kinds, (tabs, kinds)
+    with connect(f"ws://{base[len('http://'):]}/ws?token={token}") as ws:  # Phase 4b: cookbook 01 (daily + crosstab + perf, synthetic fallback)
+        ws.send(json.dumps({"type": "run", "path": "examples/cookbook/01_first_candle_direction.py"}))
+        tabs, ids = set(), set()
+        while True:
+            m = json.loads(ws.recv(timeout=120))
+            if m["type"] == "result":
+                tabs.add(m["item"].get("tab"))
+                ids.add(m["item"].get("id"))
+            if m["type"] == "exit":
+                assert m["code"] == 0, m
+                break
+        assert {"Overview", "Stability", "Calendar"} <= tabs and {"study_crosstab.matrix", "edge", "rule:perf.equity"} <= ids, (tabs, ids)
     assert get("/static/results.js").status == 200
     print("smoke OK")
 finally:

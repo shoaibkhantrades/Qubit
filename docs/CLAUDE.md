@@ -15,7 +15,8 @@ Browser UI (Monaco + xterm console + Results panel) <-WebSocket-> FastAPI server
 
 ```
 qubit/    server.py runner.py results.py assets.py cli.py paths.py   (platform code)
-qb/       user-facing library (import qb); show.py = result protocol; data/ = crypto data layer (binance.py store.py fetch.py sample.py)
+qb/       user-facing library (import qb); show.py = result protocol; data/ = crypto data layer (binance.py store.py fetch.py sample.py);
+          research: result.py (Result + view registry) charts.py perf.py trades.py backtest.py (P4a), ta.py stats.py study.py (P4b)
 frontend/ index.html app.css app.js ui.js results.js popout.html popout.js
 config/   assets.json (pinned libs), assets.lock.json (sha512, committed)
 workspace/  user code; only examples/ is tracked      data/  Parquet data root (gitignored, outside workspace/)
@@ -91,6 +92,29 @@ Everything below is `import qb`; outside Qubit (no `QB_RUN_DIR`) each call print
 - `qb.plot` specs may contain polars Series directly (`{"x": df["ts"], "y": df["close"]}`); they are converted to numpy before LOD/JSON.
 - Examples: `workspace/examples/data_demo.py`. Typical research code: `df = qb.load("BTCUSDT", "1h", start="2021-01-01")`; plot <= 5k candles, longer series as `scattergl` lines (LOD).
 
+### Research library (Phase 4a/4b; all lazy: `qb.perf qb.backtest qb.ta qb.stats qb.study qb.across qb.view qb.Result`)
+
+- **Result + views (P4a, `qb/result.py`)**: every analysis returns a `Result` (`.data`, `.facts()`, `.views()`, `.show(only=, exclude=, prefix=, label=, tab=)`). `qb.show(res, title=label, id=prefix)` shows every view whose `needs` facts are met, in canonical tabs (Overview Calendar Risk Time Trades Benchmark, others after) and one "Not shown" card with the reasons. New view: `@qb.view(name, tab=, needs={fact: min|True}, result=<rtype>, **card_opts)` on `fn(res) -> obj | (obj, opts)`. NEVER build a parallel display system: new analyses = a Result subclass + `@view`s. Chart specs come from `qb/charts.py` (`line area scatter bar heatmap histogram`, plain Plotly dicts, no colours).
+- **P4a**: `qb.perf(x, benchmark=None, calendar="crypto", tz="UTC", sizing="compound"|"fixed", rf=0, freq="1d", kind=, ts=, ppy=, window=, top=10, drop_last=False)` -> `Perf` (`.metrics` dict incl. Sharpe + Lo CI, `.monthly .yearly .drawdowns .hour .weekday ...`; x = returns `ts,ret` | equity `ts,equity` | trades `entry_ts exit_ts side entry_px exit_px fee` | Backtest). `qb.backtest(df, position=|entries=/exits=, side, max_hold, fee_bps=4, slippage_bps=1, leverage, delay=1, sizing, funding=, price="close")` -> `Backtest` (`.equity .returns .position .trades .costs .perf`); `delay=0` warns (same-bar fill).
+- **`qb.ta`** (polars expressions, `df.with_columns(qb.ta.rsi("close", 14))` -> column `rsi_14`; multi-output = list: `df.with_columns(qb.ta.macd())`; several symbols: `.over("symbol")`): `returns(x, n, log)` `sma ema(seed="sma"|"first") wma wilder rsi true_range atr bollinger(bb_mid/up/low/pctb/width) macd(macd/_signal/_hist) stochastic(k, d, smooth) donchian(n, lag)` `stdev zscore vol(n, "cc"|"parkinson"|"gk", ann) roc vwap(tz) obv drawdown rank(n)`; tier 2 `adx keltner supertrend ichimoku`. Every value at row t uses rows <= t (tested by truncation); warm-up rows are null. EMA/Wilder seed = SMA of the first n (TA-Lib values; RSI first value at bar n). `donchian(lag=1)` for breakouts. ichimoku has no chikou (it is future data).
+- **`qb.stats`** (numpy + stdlib, deterministic, seed params; returns a `Test` dict with attribute access, `qb.show(test)` = metrics): `t_test(x, y=None, mu0, welch, alternative)` `binom_test(k, n, p0)` (exact n<=10000) `proportion_ci(k, n)` (Wilson) `bootstrap_ci(x, stat, n, block=None|b (stationary), seed)` `sharpe_ci(r, ppy, method="lo"|"bootstrap")` `correlation(x, y, "pearson"|"spearman")` `ols(x, y, nw_lags=None|int|"auto")` `autocorr(x, lags)` `ljung_box` `chi2_test(table)` `bh_fdr(pvals)`; helpers `t_cdf t_ppf chi2_sf betainc gammaincc rankdata`. All are SINGLE-hypothesis tests: many variants -> `bh_fdr`; searched strategies need DSR/PBO (P6).
+- **`qb.study`** (Results with views + `.summary()`; p-values everywhere, `q` = BH within the study): `daily(df, tz, open_range=n|"HH:MM-HH:MM")` -> per local day `date ts last_ts open high low close ret ret_cc range dir bars volume first_ret first_range or_open or_high or_low or_close or_ret or_dir or_bars or_end rest_ret rest_dir`; `by(df, key|[k1,k2], value="ret", tz, vs="zero"|"rest")` -> `By` (`.table`: n mean median std hit skew t p q ci_lo ci_hi p_hit); keys = column, expr or `hour weekday month year dom minute date session` (`qb.study.key(name, tz)`); `bucket(x, q, expanding=False|True, min_periods)` (full-sample = descriptive look-ahead; expanding = past-only); `crosstab(df, a, b, time=None, period="year"|"quarter"|"month")` -> `.cells .counts .chi2 .stability .consistency`; `event(df, event_expr, horizons, price="close", baseline="all"|"matched", min_gap=None, side=1)` -> `.horizons .path .events` (entry = close of the event bar, `overlap` column + caution); `relation(df, x, y, bins, nw_lags)`; `seasonality(df, value, tz)` (parts in own tabs); `data(symbol, interval, ...)` -> `(df, source)` (stored data or SYNTHETIC fallback, for demos).
+- **`qb.across(symbols, fn, interval="1h", market="spot", start, end, workers=None, progress=True, metric=None, loader=None)`** -> `Across` (`.table` symbol rows <metrics> error, `.errors`): fn(df) -> Result (`.summary()`/`.metrics`) | dict | number; a failing symbol only fills `error`; thread pool + `qb.progress` card; do not `qb.show` inside fn.
+
+## Research recipes (Phase 4b; runnable: `workspace/examples/cookbook/01..06`)
+
+| Question type | Tool |
+|---|---|
+| "if X happens early in the day, how does the day end?" | `qb.study.daily` -> `crosstab(d, "or_dir", "rest_dir")` (+ `t_test(or_dir * rest_ret)`) |
+| "which hour / weekday / month is different?" | `qb.study.by(df, "hour", vs="rest")`, 2 keys -> heatmap; all at once: `seasonality` |
+| "what happens after <signal>?" | `qb.ta.*` + `qb.study.event(df, expr, horizons, baseline="matched", min_gap=max_h)` |
+| "does behaviour differ by regime / level of X?" | `bucket(x, q, expanding=True)` -> `by(df, "<x>_q<q>", value=<future outcome>)` |
+| "does X predict Y?" (continuous) | `qb.study.relation(df, x, y, nw_lags="auto")` |
+| "same test on many coins" | `qb.across(symbols, fn)` + `qb.stats.bh_fdr(table["p_.."])` |
+| "is this strategy any good?" | `qb.backtest` -> `qb.perf` (+ `sharpe_ci`); P6 for parameter searches |
+
+Idioms (look-ahead guards): (1) a condition at row t is known at the CLOSE of bar t; outcomes are FUTURE columns built with `shift(-h)` (only as outcomes, never as conditions). (2) When the condition is part of the period (first candle), use the REST of the period as outcome (`rest_ret`), never the whole. (3) Overlapping forward windows inflate t: `min_gap`, non-overlapping data (daily), or `ols(nw_lags=...)`. (4) Report n, p AND q; a "best" group/coin among many is selection bias, check `stability`/per-year tables. (5) Synthetic data (`qb.study.data` fallback) proves the code runs, never an edge.
+
 ## Data layer (Phase 3)
 
 Provider: `data.binance.vision` only (public files, no API key). NEVER call `api.binance.com`. Other providers (Dukascopy, Bybit, ...) = one more `REGISTRY` entry/module in `qb/data/`. `QUBIT_MIRROR=<base url>` replaces both the file host and the listing host; `QUBIT_SKIP_CHECKSUM=1` accepts files without `.CHECKSUM` (mirrors). No new Python dependency (stdlib `urllib zipfile hashlib concurrent.futures xml.etree` + numpy + polars; no pandas/pyarrow/duckdb/requests). Behind a proxy `HTTPS_PROXY` is honoured; blocked network: `qubit data doctor`, then VPN/proxy/mirror/`import_csv`.
@@ -119,6 +143,6 @@ Current: plotly.js-dist-min 2.35.2 (`plotly.min.js`, UMD, loaded before the Mona
 ## Roadmap
 
 P1 walking skeleton (done) | P2 result protocol + viewer (done) | P2.5 viewer hardening (done) | P2.6 advanced output (Tier A done) | P3 crypto data (Binance Vision -> Parquet/Polars; done, verified on the real network for spot + um) |
-P4 research library (monthly/yearly tables, backtest) | P5 chart registry (100+ charts, Plotly/ECharts/D3) |
+P4 research library (4a perf/backtest/views done; 4b ta/stats/study/across/cookbook done) | P5 chart registry (100+ charts, Plotly/ECharts/D3) |
 P6 optimization + edge verification | P7 editor power (Problems/Ruff, autocomplete, terminal, cells) |
 P8 exotic charts + studio mode | P9 CI/docs/v1.0.
