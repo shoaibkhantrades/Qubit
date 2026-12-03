@@ -269,7 +269,7 @@ function renderTree() {
   if (i >= 0) { t.setAttribute('aria-activedescendant', 'row-' + i); $('#row-' + i).scrollIntoView({ block: 'nearest' }); } else t.removeAttribute('aria-activedescendant');
 }
 const toggle = (n) => { expanded.has(n.path) ? expanded.delete(n.path) : expanded.add(n.path); renderTree(); };
-const loadTree = guard(async () => { nodes = await api('/api/tree'); loaded = true; renderTree(); });
+const loadTree = guard(async () => { nodes = await api('/api/tree'); loaded = true; renderTree(); drawWelcome(); });
 const parentDir = () => (sel.dir ? sel.path : dirname(sel.path));
 const create = (dir) => guard(async () => {
   const name = await ask({ title: dir ? 'New folder' : 'New file', msg: parentDir() ? 'In ' + parentDir() + '/' : 'In the workspace root', value: dir ? '' : '.py', ok: 'Create' });
@@ -312,8 +312,18 @@ $('#tree').onkeydown = (e) => {
   else used = false;
   if (used) e.preventDefault();
 };
-$('#new-file').onclick = create(false); $('#new-dir').onclick = create(true); $('#w-new').onclick = create(false);
+$('#new-file').onclick = create(false); $('#new-dir').onclick = create(true);
 
+// ---- welcome (no file open): live environment log + one-click start actions ----
+const pyFiles = (l) => l.flatMap((n) => (n.dir ? pyFiles(n.children) : n.name.endsWith('.py') ? [n] : []));
+const wrow = (i, label, sub, fn) => h('button', { className: 'wrow', onclick: fn }, ic(i), h('b', { textContent: label }), h('small', { textContent: sub }), ic('chev'));
+function drawWelcome() {
+  const files = pyFiles(nodes), up = $('#st-conn').dataset.s === 'ok', py = $('#st-py').textContent.replace('Python ', '');
+  const line = (k, v, c = '') => h('div', {}, k.padEnd(11, ' '), h('b', { className: c, textContent: v }));
+  $('#w-log').replaceChildren(line('server', up ? 'connected' : 'offline', up ? 'ok' : 'bad'), line('python', py || '-'), line('workspace', files.length + ' script' + (files.length === 1 ? '' : 's')));
+  $('#w-log').style.whiteSpace = 'pre';
+  $('#w-list').replaceChildren(wrow('file-plus', 'New script', 'create a .py file', () => create(false)()), ...files.slice(0, 4).map((n) => wrow('code', n.name, dirname(n.path) || 'workspace', () => openFile(n.path))));
+}
 // ---- run / stop over WebSocket ----
 const LABEL = { idle: 'Idle', running: 'Running', ok: 'Finished', fail: 'Failed', stopped: 'Stopped', offline: 'Disconnected' };
 let ws, running = false, started = false, t0 = 0, timer = 0;
@@ -323,7 +333,7 @@ function ui(state, text) {
   $('#app').dataset.s = state; $('#runtxt').textContent = $('#st-run').textContent = text || LABEL[state];
   $('#runinfo').dataset.s = $('#st-run').dataset.s = state;
 }
-const conn = (s, text) => { $('#st-conn').dataset.s = s; $('#st-conn').lastChild.textContent = text; };
+const conn = (s, text) => { $('#st-conn').dataset.s = s; $('#st-conn').lastChild.textContent = text; drawWelcome(); };
 function connect() {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?token=${TOKEN}`);
   ws.onopen = () => { conn('ok', 'Connected'); if (!running) ui('idle'); };
@@ -359,6 +369,6 @@ $('#stop').onclick = () => ws.readyState === WebSocket.OPEN && ws.send(JSON.stri
 
 // ---- boot ----
 $('#st-py').textContent = 'Python …';
-api('/api/health').then((j) => { $('#st-py').textContent = 'Python ' + j.python; }).catch(() => { $('#st-py').textContent = ''; });
+api('/api/health').then((j) => { $('#st-py').textContent = 'Python ' + j.python; drawWelcome(); }).catch(() => { $('#st-py').textContent = ''; });
 loadTree();
 connect();
