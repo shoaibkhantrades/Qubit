@@ -101,6 +101,106 @@ Everything below is `import qb`; outside Qubit (no `QB_RUN_DIR`) each call print
 - **`qb.study`** (Results with views + `.summary()`; p-values everywhere, `q` = BH within the study): `daily(df, tz, open_range=n|"HH:MM-HH:MM")` -> per local day `date ts last_ts open high low close ret ret_cc range dir bars volume first_ret first_range or_open or_high or_low or_close or_ret or_dir or_bars or_end rest_ret rest_dir`; `by(df, key|[k1,k2], value="ret", tz, vs="zero"|"rest")` -> `By` (`.table`: n mean median std hit skew t p q ci_lo ci_hi p_hit); keys = column, expr or `hour weekday month year dom minute date session` (`qb.study.key(name, tz)`); `bucket(x, q, expanding=False|True, min_periods)` (full-sample = descriptive look-ahead; expanding = past-only); `crosstab(df, a, b, time=None, period="year"|"quarter"|"month")` -> `.cells .counts .chi2 .stability .consistency`; `event(df, event_expr, horizons, price="close", baseline="all"|"matched", min_gap=None, side=1)` -> `.horizons .path .events` (entry = close of the event bar, `overlap` column + caution); `relation(df, x, y, bins, nw_lags)`; `seasonality(df, value, tz)` (parts in own tabs); `data(symbol, interval, ...)` -> `(df, source)` (stored data or SYNTHETIC fallback, for demos).
 - **`qb.across(symbols, fn, interval="1h", market="spot", start, end, workers=None, progress=True, metric=None, loader=None)`** -> `Across` (`.table` symbol rows <metrics> error, `.errors`): fn(df) -> Result (`.summary()`/`.metrics`) | dict | number; a failing symbol only fills `error`; thread pool + `qb.progress` card; do not `qb.show` inside fn.
 
+## Chart registry (Phase 5a)
+
+<!-- charts:start -->
+| type | family | roles | what |
+|---|---|---|---|
+| `bar` | comparison | `x:cat|num y:num? color:cat?` | Horizontal bars: one per category (agg of y, row count without y), optional colour split; sort=value|x. |
+| `column` | comparison | `x:cat|time|num y:num? color:cat?` | Vertical bars: one per x (agg of y, row count without y), optional colour split. |
+| `diverging_bar` | comparison | `x:cat|num y:num` | Horizontal bars around zero, gain/loss coloured, largest first. |
+| `dot_plot` | comparison | `y:cat x:num color:cat?` | Cleveland dot plot: one dot per category on a value axis (readable with many categories). |
+| `dumbbell` | comparison | `y:cat a:num b:num` | Two values per category joined by a segment (before/after, in-sample/out-of-sample); sort=value orders by b. |
+| `grouped_bar` | comparison | `x:cat|num y:num color:cat` | Side-by-side bars per x, one bar per colour level. |
+| `lollipop` | comparison | `x:cat|num y:num` | Stem + dot per category (a lighter bar chart). |
+| `radar` | comparison | `theta:cat r:num color:cat?` | Spider chart: one axis per category, one polygon per colour level (use normalize=zscore for mixed scales). |
+| `stacked_bar` | comparison | `x:cat|num y:num? color:cat` | Stacked bars per x; normalize=percent gives 100% stacks. |
+| `box` | distribution | `y:num x:cat?` | Quartile boxes per group (precomputed in numpy: q1/median/q3, Tukey 1.5 IQR whiskers, mean, <=300 outliers per group). |
+| `density` | distribution | `x:num color:cat?` | Kernel density estimate per colour level (Gaussian, Silverman bandwidth unless bw=...; integrates to ~1). |
+| `ecdf` | distribution | `x:num color:cat?` | Empirical CDF (0..1); kind=count gives cumulative frequency, kind=ogive cumulative counts at bin edges (bins=N). |
+| `histogram` | distribution | `x:num color:cat?` | Counts per bin (shared bin edges across colour levels); normalize=percent, normal=True overlays the fitted normal. |
+| `qq` | distribution | `y:num` | Q-Q plot of the sample against a theoretical distribution (dist=norm|t|expon|uniform|logistic|laplace; df for t) with the quartile line. |
+| `ridgeline` | distribution | `x:num by:cat` | One stacked density ridge per category (e.g. return distribution per hour of day). |
+| `violin` | distribution | `y:num x:cat?` | Mirrored KDE per group with inner quartile bar and median dot (density computed in numpy; width = relative density). |
+| `donut` | composition | `label:cat value:num?` | Pie with a hole. |
+| `funnel` | composition | `stage:cat value:num` | Stages in data order with the share of the first stage (conversion). |
+| `pie` | composition | `label:cat value:num?` | Share of a total per category (top=12 + Other by default; count rows without value). |
+| `sunburst` | composition | `path:cat* value:num?` | Hierarchy as rings; path = columns from the root down, value summed (rows counted without value). |
+| `treemap` | composition | `path:cat* value:num?` | Hierarchy as nested rectangles; path = columns from the root down, value summed. |
+| `waterfall` | composition | `x:cat y:num` | Running total built from steps in data order (rows with the same x are summed); total=False hides the final bar. |
+| `bubble` | relationship | `x:num|time y:num size:num color:cat|num?` | Scatter with point area = size (non-negative). |
+| `connected_scatter` | relationship | `x:num|time y:num t:time|num?` | Path through (x, y) in time/row order with start and end marked. |
+| `contour` | relationship | `x:num y:num z:num?` | Filled contours of z over a binned (x, y) grid (point density when z is omitted). |
+| `corr_matrix` | relationship | `cols:num*?` | Correlation matrix of the numeric columns (cols=[..] or all; method=pearson|spearman; rows with any missing value dropped) with values in cells. |
+| `correlogram` | relationship | `y:num` | ACF (kind=acf) or PACF (kind=pacf) stems with the +-1.96/sqrt(n) white-noise band; ACF comes from qb.stats.autocorr. |
+| `density_2d` | relationship | `x:num y:num` | 2-D histogram (point counts per cell, 60x60 by default; log=True colours log10(1+count)): the answer to overplotted scatters. |
+| `heatmap` | relationship | `x:cat|num|time y:cat|num|time z:num?` | Grid of cells: agg (mean|sum|count) of z per (x, y); many distinct numeric/time values are binned (bins=N); diverging scale when z crosses 0. |
+| `scatter` | relationship | `x:num|time y:num color:cat|num? size:num?` | Points; trend=True adds the OLS line (+ R2); numeric colour = continuous scale; > max_points (200k) are sampled (badge `sampled`). |
+| `area` | time | `x:time|num|cat y:num* color:cat?` | Lines filled to zero. |
+| `bump` | time | `x:time|num|cat y:num color:cat` | Rank of every series at each x (1 = highest y, ascending=True flips it); top=N keeps the N series with the best average rank. |
+| `candlestick` | time | `x:time|num|cat open:num high:num low:num close:num volume:num?` | Candles (viewer colours up/down); optional volume panel; more than 5000 bars are aggregated (badge `sampled`). |
+| `control_chart` | time | `x:time|num? y:num` | Individuals (I-MR) chart: centre line, limits at +-3 sigma with sigma = mean moving range / 1.128, out-of-control points flagged; baseline=N fixes the limits on the first N points. |
+| `line` | time | `x:time|num|cat y:num* color:cat?` | Lines of y over x (several y columns and/or a colour split); window=N rolling mean, normalize=percent|zscore, agg for duplicate x; long series are LTTB-thinned with zoom LOD. |
+| `multi_line` | time | `x:time|num|cat y:num* color:cat?` | Several series compared on one axis with a shared hover (normalize=percent rebases to % change from the first value). |
+| `ohlc` | time | `x:time|num|cat open:num high:num low:num close:num volume:num?` | OHLC bars (open tick left, close tick right). |
+| `pareto` | time | `x:cat y:num?` | Bars sorted by size plus the cumulative share (right axis, ends at 100%); top=N (default 15) keeps the largest and folds the rest into Other. |
+| `run_chart` | time | `x:time|num? y:num` | Values in time order with the median line; runs of points on one side of the median reveal shifts and trends. |
+| `slope` | time | `x:cat|time|num y:num color:cat` | Change of each series between the first and last x (two columns of values joined by lines; gain/loss coloured, top=N largest moves). |
+| `stacked_area` | time | `x:time|num|cat y:num* color:cat?` | Areas stacked on top of each other; normalize=percent gives shares of the total (100% stack). |
+| `step` | time | `x:time|num|cat y:num* color:cat?` | Step (hv) lines: values that hold until the next observation (positions, funding rates, regimes). |
+| `gauge` | flow | `value:num` | One number on a dial: agg of value (default last), range min..max (auto), optional target mark. |
+| `sankey` | flow | `source:cat target:cat value:num?` | Flows between nodes (links with the same source/target are summed; top=N strongest links, default 100). |
+| `bullet` | comparison | `y:cat value:num target:num?` | Bullet chart: a bar for the value (agg per category, default mean) over three qualitative bands (ranges=[a, b, c] upper limits, default 60/80/100% of the largest value x 1.15) with a tick for the target. |
+| `nightingale_rose` | comparison | `theta:cat r:num color:cat?` | Rose / coxcomb / polar area (barpolar): one wedge per category, equal angles; scale=area (default: wedge AREA = value, radius = sqrt) or radius; colour split stacks (sum per wedge, values >= 0). Aliases: coxcomb, polar_area, polar_bar (= scale radius). |
+| `population_pyramid` | comparison | `y:cat x:num color:cat` | Back-to-back horizontal bars: exactly two colour levels (first on the left), one row per y category (agg of x, default sum; categories listed bottom to top in sorted order, sort=-x reverses). |
+| `beeswarm` | distribution | `y:num x:cat?` | Raw values as non-overlapping dots (swarm placement in numpy, size=marker px, default 6). Assumes a plot ~480 px high and 140 px per group: a much smaller card compresses the swarm (use height=); at most 2000 dots per group. |
+| `frequency_polygon` | distribution | `x:num color:cat?` | Histogram counts joined by lines at the bin midpoints (shared edges across colour levels), closed with an empty bin at each end; normalize=percent. |
+| `pp` | distribution | `y:num` | P-P plot: fitted theoretical CDF (x) against the empirical CDF (i - 0.5) / n (y) of the sorted sample; dist=norm|t|logistic|laplace|uniform|expon (parameters fitted by moments), df for t (>2). Sensitive in the centre, QQ in the tails. |
+| `raincloud` | distribution | `y:num x:cat?` | Per group: half violin (KDE, right) + box (centre: quartiles, 1.5 IQR whiskers) + the raw points as rain (left, jittered; at most 600 per group, badge `sampled`). |
+| `stem_leaf` | distribution | `x:num` | Stem-and-leaf display as a monospace text card (every value visible, sorted); unit=<leaf digit size> (a power of ten; default picks ~2*sqrt(n) stems). At most 2000 values. |
+| `strip` | distribution | `y:num x:cat?` | Every raw value as a dot, jittered sideways per group (seeded, jitter=0.35 half-width); at most 2000 dots per group (random sample, badge `sampled`). |
+| `wilkinson_dot` | distribution | `x:num` | Wilkinson dot plot: one dot per value, stacked in bins of width range/bins (default 30); dots are true circles of the bin width (y axis is not a measure). At most 3000 values. |
+| `marimekko` | composition | `x:cat y:cat value:num?` | Mekko / mosaic: column WIDTH = share of the total of each x, stacked HEIGHT = share of each y level inside the column (columns sum to 100%); value summed, rows counted without value; largest columns first (sort=x for data order). Alias: mosaic. |
+| `pyramid` | composition | `stage:cat value:num` | Triangle cut into layers, first row at the apex; each layer's AREA is proportional to its value (sort=value|-value orders them). Use funnel for conversion rates. |
+| `semi_donut` | composition | `label:cat value:num?` | Half-ring share chart (180 degrees, left to right, sorted by size; top=12 + Other): arc length = share of the total, which is in the title. |
+| `upset` | composition | `sets:cat*` | UpSet plot (readable beyond 3 sets): bars = size of each EXACT intersection (rows in exactly those sets), dot matrix underneath marks its sets, left bars = set sizes; top=20 largest intersections (sort=x orders by degree). |
+| `venn` | composition | `sets:cat*` | Venn / Euler diagram of 2 or 3 sets from boolean columns: circle AREA = set size and, for each pair, the overlap area = the pair's intersection size (exact for 2 sets; with 3 sets the triple region is not fitted). Numbers are exclusive region counts. Alias: euler. |
+| `waffle` | composition | `label:cat value:num?` | Unit-square share chart: rows x cols cells (default 10 x 10 = 1 cell per 1%), cells apportioned by largest remainder so they sum exactly; filled left to right from the top; top=12 + Other. |
+| `andrews_curves` | relationship | `cols:num* color:cat?` | Each row becomes the Fourier curve x1/sqrt(2) + x2 sin t + x3 cos t + ... on t in [-pi, pi]; similar rows give similar curves. Columns are z-scored first (normalize=none to disable); at most 150 rows per colour level. |
+| `dendrogram` | relationship | `cols:num* label:cat?` | Hierarchical clustering tree of the ROWS over the numeric columns (z-scored unless normalize=none; Euclidean; method=average|single|complete|ward); heights = merge distance; label = leaf names; at most 200 rows. |
+| `hexbin` | relationship | `x:num y:num` | Hexagonal 2-D histogram with exact counts (sum = rows). Plotly has no hexbin trace, so hexagons are drawn as true polygons in data coordinates, one trace per count level (8 levels, opacity of the accent colour; log=True spaces levels on log10(1+count)); hover shows the exact count per cell; bins = hexagons across x (default 30). |
+| `parallel_coordinates` | relationship | `cols:num* color:num?` | One polyline per row across 2-12 numeric axes (each axis scaled to its own range; drag on an axis to filter); colour = a numeric column; at most 5000 rows (seeded sample, badge `sampled`). |
+| `scatter3d` | relationship | `x:num y:num z:num color:cat|num? size:num?` | 3-D scatter (WebGL): colour = category (one trace each) or a number (continuous scale), optional size column; at most 20k points (seeded sample, badge `sampled`). |
+| `splom` | relationship | `cols:num* color:cat?` | Scatter-plot matrix (lower triangle, 2-8 numeric columns), optional colour split; at most 3000 rows are drawn (seeded sample, badge `sampled`). Alias: scatter_matrix. |
+| `surface3d` | relationship | `x:num y:num z:num` | 3-D surface of z over a bins x bins grid of (x, y) (agg mean|sum|count|min|max, default mean); cells without points stay empty. WebGL: rotate with the mouse. |
+| `ternary` | relationship | `a:num b:num c:num color:cat?` | Three-part composition scatter: every row is rescaled so a + b + c = 100% (rows with a negative part or a zero sum are rejected/dropped); optional colour split, at most 20k points. |
+| `calendar_heatmap` | time | `x:time y:num` | GitHub-style calendar: one cell per day (weeks across, Mon..Sun down, one panel per year, newest 8), agg (default sum) of y per day, month labels on top; diverging scale when values cross 0. |
+| `gantt` | time | `task:cat start:time end:time color:cat?` | Timeline of bars from start to end, one row per task in data order (a task repeated = several bars on its row, e.g. trades per symbol); optional colour split. Rows with end < start are rejected. |
+| `kagi` | time | `x:time|num|cat close:num` | Kagi chart, close based, time ignored: a vertical line reverses when price retraces by reversal=<abs> or pct=% (default 4); thick = broke the previous high, thin = broke the previous low. |
+| `point_figure` | time | `x:time|num|cat close:num high:num? low:num?` | Point & figure (X rising / O falling columns), close based: box=<size> or atr=N (as renko), reversal=<boxes> (default 3). |
+| `renko` | time | `x:time|num|cat close:num high:num? low:num?` | Fixed-size bricks, close based, time ignored: brick=<size> or atr=N (default 14; Wilder ATR at the first valid bar, past-only); reversal needs 2 bricks. |
+| `sparkline_grid` | time | `x:time|num y:num color:cat` | Small multiples: one axis-free line per colour level (own y scale unless shared_y=True; top=24 largest panels), label + last value, end dot gain/loss by the change over the panel; ncols=N. |
+| `spiral` | time | `x:time|num y:num` | Spiral plot: time winds outwards, one turn per period (period=day|week|month|year or a number in x units; default from the span); colour = y, so seasonality shows as a coloured spoke. |
+| `streamgraph` | time | `x:time|num|cat y:num color:cat` | Stacked areas around a moving centre line: layer thickness = value (sum per x and series, top=12 + Other); offset=silhouette (default) | wiggle. Values must be >= 0. |
+| `alluvial` | flow | `dims:cat* value:num?` | Alluvial / parallel-categories diagram: 2-6 categorical columns left to right, ribbons = rows sharing the same path (value summed, rows counted without value; ribbons coloured by the first column; each dimension keeps its top=12 categories + Other). Alias: parallel_categories. |
+
+Planned, tier B (Plotly exotic): error_bar, forest, tornado, letter_value, rug, split_violin, funnel_area, icicle, bland_altman, calibration, confusion_matrix, joint, lag_plot, lift_curve, pr_curve, residuals, roc_curve, depth_chart, drawdown, event_fan, fan_chart, heikin_ashi, horizon, monthly_returns, polar_line, range_area, rolling_stat, seasonal_subseries, spaghetti, volume_profile
+
+Planned, tier C (ECharts): pictorial_bar, liquid, tree, heatmap_large, scatter_large, calendar, candlestick_large, line_large, themeriver, chord, graph, multi_gauge
+
+Planned, tier D (D3/map): circle_packing, word_cloud, voronoi, arc_diagram, choropleth, edge_bundling, geo_scatter, network_force
+<!-- charts:end -->
+
+### Phase 5b (Tier B, Plotly; `qb/charts/{finance,sets}.py` + the B entries at the end of `dist comp rel time`)
+
+All B charts are registry entries with `tier="B"`, a `sample()` and a test in `tests/test_charts_b.py` (hand-computed known answers; the pure helpers `renko_bricks kagi_segments pnf_columns cal_grid spiral_pos stream_baseline swarm_offsets stem_leaf wilkinson_bins hamilton pyramid_layers andrews hex_bins lens_area venn_layout upset_counts linkage` are what the tests check). No new dependency; everything is numpy/polars and plain Plotly traces.
+- **Aliases** (`ALIASES` + `resolve()` in `qb/charts/__init__.py`, used by `spec` and `draw`; the canonical name is what `Edit chart` stores): `coxcomb polar_area polar_bar(scale=radius)` -> `nightingale_rose`, `mosaic` -> `marimekko`, `scatter_matrix` -> `splom`, `parallel_categories` -> `alluvial`, `timeline` -> `gantt`, `euler` -> `venn`, `stem_and_leaf` -> `stem_leaf`. Aliases are not listed in the catalog.
+- **Close-based, time-free**: `renko` (brick=<size> or atr=N: Wilder ATR at the FIRST valid bar, past-only; 2-brick reversal), `kagi` (reversal=<abs> or pct=%; thick/thin by shoulder/waist), `point_figure` (box=, reversal=3 boxes). More than 20,000 marks = clear ValueError (use a bigger brick).
+- **Sets** are BOOLEAN membership columns (one row per element): `venn` (2-3 sets, circle area = set size, each pair overlap area exact, triple region not fitted, hidden regions are named in the title), `upset` (exact intersections, top=20). `dendrogram` clusters ROWS (z-scored unless normalize=none; <= 200 rows; `linkage()` returns a scipy-layout Z). `alluvial` = `parcats` over category columns (counts, not rows).
+- **hexbin**: Plotly has no hexbin trace, so hexagons are TRUE polygons in data coordinates (one `fill: toself` trace per count level, fill = `@accent/NN` opacity, legend = count range per level, an invisible marker trace carries the exact count for hover). Counts are exact (sum = rows); only the colour is quantised into 8 levels. A true per-hexagon colour scale needs ECharts custom series (P5c).
+- **Honesty notes**: `beeswarm` places dots in px for a nominal 480 px high plot and 140 px per group (smaller cards compress it); `stem_leaf` is an annotation with the generic `monospace` font (the only font set in a spec, needed for alignment); `waffle`/`semi_donut`/`pyramid`/`andrews_curves`/`splom`/`parallel_coordinates`/`alluvial`/3-D charts use the template colorway or default colour scales (5 colours: with more categories colours repeat, use top=); the 3-D scene axes are coloured with `@dim/NN` tokens. Big inputs are summarised: strip/beeswarm/raincloud keep <= 2000/1500/600 points per group, splom 3000 rows, parallel_coordinates 5000, 3-D scatter 20k, spiral 20k, streamgraph averages to 1000 steps (badge `sampled`).
+- Gallery: `workspace/examples/chart_gallery_b.py` (one tab per family, a manual visual checklist is printed to the console).
+
 ## Research recipes (Phase 4b; runnable: `workspace/examples/cookbook/01..06`)
 
 | Question type | Tool |
