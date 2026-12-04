@@ -237,7 +237,7 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
         try:
             return fn(*a, **k)
         except ResultError as e:
-            raise HTTPException(404 if "not found" in str(e) or "missing" in str(e) else 400, str(e))
+            raise HTTPException(404 if not isinstance(e, results.ChartError) and ("not found" in str(e) or "missing" in str(e)) else 400, str(e))
 
     def J(raw: str, what: str):
         try:
@@ -250,7 +250,7 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
 
     def Jd(raw: str, what: str) -> dict:
         try:
-            v = json.loads(raw) if raw and len(raw) <= 4_000 else None
+            v = json.loads(raw) if raw and len(raw) <= 8_000 else None
         except ValueError:
             v = None
         if not isinstance(v, dict):
@@ -281,9 +281,17 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
         p = R(store.file, rid, n)
         return FileResponse(p, media_type=results.MIME[p.suffix[1:]], headers={"Content-Security-Policy": "sandbox"})
 
+    @app.get("/api/charts/catalog")
+    def charts_catalog():  # chart registry for the viewer's chart dialog (ready + planned types)
+        return R(results.catalog)
+
+    @app.get("/api/run/{rid}/item/{n}/columns")
+    def item_columns(rid: str, n: int):  # schema of a table or of an editable plot's source (chart dialog pickers)
+        return R(results.columns, R(store.chart_source, rid, n))
+
     @app.get("/api/run/{rid}/item/{n}/chart")
     def item_chart(rid: str, n: int, req: str, sort: str = "", filter: str = "", q: str = ""):
-        return R(results.chart, R(store.file, rid, n), Jd(req, "chart request"), J(sort, "sort"), J(filter, "filter"), q[:200])
+        return R(results.chart, R(store.chart_source, rid, n), Jd(req, "chart request"), J(sort, "sort"), J(filter, "filter"), q[:200])
 
     @app.post("/api/run/{rid}/item/{n}/summary")
     def item_summary(rid: str, n: int, b: SummaryBody):

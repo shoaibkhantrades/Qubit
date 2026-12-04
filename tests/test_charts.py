@@ -12,7 +12,7 @@ import qb.charts as ch  # noqa: E402
 from qb.show import _json  # noqa: E402,F401
 
 ROOT = Path(__file__).resolve().parent.parent
-TOKEN = re.compile(r"@(gain|loss|accent|amber|violet|dim)(/\d{1,2})?")
+TOKEN = re.compile(r"@(gain|loss|accent|amber|violet|dim|text|grid|bg)(/(?:\d{1,2}|100))?")
 BAD = re.compile(r"^(#[0-9a-fA-F]{3,8}|rgba?\(|hsla?\()")
 dump = lambda sp: json.dumps(_json(sp), allow_nan=False)
 strings = lambda o: [s for v in (o.values() if isinstance(o, dict) else o) for s in (strings(v) if isinstance(v, (dict, list, tuple)) else [v] if isinstance(v, str) else [])] if isinstance(o, (dict, list, tuple)) else []
@@ -149,7 +149,7 @@ def test_qb_chart_through_show(tmp_path, monkeypatch):
     a, b, c = (json.loads(x) for x in (tmp_path / "items.jsonl").read_text("utf-8").splitlines())
     assert a["kind"] == "plot" and a["tab"] == "T" and a["id"] == "v" and a["opts"]["chart"] == {"type": "violin", "roles": {"y": "ret", "x": "sym"}, "opts": {}}
     src = pl.read_parquet(tmp_path / "data" / f"{a['n']}.src.parquet")
-    assert src.columns == ["ret", "sym"] and src.height == df.height
+    assert src.columns == df.columns and src.height == df.height  # small frame: ALL columns are kept for Edit chart
     assert "chart" not in b.get("opts", {}) and not (tmp_path / "data" / f"{b['n']}.src.parquet").exists()
     assert "chart" not in c["opts"] and c["opts"]["sampled"] == [600_000, 1000]  # > 500k rows: Edit chart off
     json.loads((tmp_path / "data" / a["file"]).read_text("utf-8"))

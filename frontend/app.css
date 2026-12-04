@@ -20,8 +20,8 @@
   --a0:#1E2840;--a1:#FF3B4E;--a2:#16C784;--a3:#FFB020;--a4:#3B82F6;--a5:#9B7DFF;--a6:#00C2FF;--a7:#E8EDF5;
   --a8:#8A97AD;--a9:#FF6B7A;--a10:#3DE0A0;--a11:#FFC95C;--a12:#6BA3FF;--a13:#B8A3FF;--a14:#66D9FF;--a15:#FFFFFF;
   /* chart set for the Results panel: charts sit on a dark panel in BOTH modes (brand rule); --chl-* = light set for export/print */
-  --ch-bg:#131B2E;--ch-grid:#1E2840;--ch-text:#8A97AD;--ch-up:#16C784;--ch-down:#FF4D5E;--ch-fast:#00C2FF;--ch-slow:#FFB020;--ch-sup:#7C4DFF;--ch-cb1:#3B82F6;--ch-cb2:#FF9F1C;
-  --chl-bg:#FFFFFF;--chl-grid:#E3E8F2;--chl-text:#4A5670;--chl-up:#0B9A68;--chl-down:#E02F45;--chl-fast:#0077A8;--chl-slow:#D98200;--chl-sup:#6A3DF0;--chl-cb1:#2563EB;--chl-cb2:#E8710A;
+  --ch-bg:#131B2E;--ch-grid:#1E2840;--ch-text:#8A97AD;--ch-up:#16C784;--ch-down:#FF4D5E;--ch-fast:#00C2FF;--ch-slow:#FFB020;--ch-sup:#7C4DFF;--ch-cb1:#3B82F6;--ch-cb2:#FF9F1C;--ch-fg:#E8EDF5;
+  --chl-bg:#FFFFFF;--chl-grid:#E3E8F2;--chl-text:#4A5670;--chl-up:#0B9A68;--chl-down:#E02F45;--chl-fast:#0077A8;--chl-slow:#D98200;--chl-sup:#6A3DF0;--chl-cb1:#2563EB;--chl-cb2:#E8710A;--chl-fg:#0A0F1C;
   --head:"Space Grotesk",Montserrat,system-ui,sans-serif;
   --ui:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   --mono:"JetBrains Mono",ui-monospace,"Cascadia Code",Menlo,Consolas,"DejaVu Sans Mono",monospace;

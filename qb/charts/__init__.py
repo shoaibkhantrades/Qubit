@@ -103,7 +103,7 @@ FAMILIES = ("comparison", "distribution", "composition", "relationship", "time",
 CHARTS: dict = {}  # type name -> Chart (ready entries; planned ones live in PLANNED below)
 AGGS = ("mean", "sum", "count", "median", "min", "max", "first", "last")
 COMMON = {"agg", "top", "sort", "bins", "window", "fmt", "log", "normalize", "stacked", "grouped", "max_points"}
-EDIT_MAX, SCATTER_MAX = 500_000, 200_000  # rows kept for an editable chart / raw scatter points sent to the browser
+EDIT_MAX, EDIT_CELLS, SCATTER_MAX = 500_000, 3_000_000, 200_000  # rows kept for an editable chart / raw scatter points sent to the browser
 PRIO = "line bar histogram box violin heatmap corr_matrix scatter ecdf density qq candlestick waterfall control_chart correlogram".split()
 
 
@@ -318,7 +318,7 @@ def spec(type, data=None, *, title=None, **kw):
 
 def draw(type, data=None, *, title=None, tab=None, id=None, height=None, editable=True, **kw):
     """qb.chart(type, data, *, title, tab, id, height, editable=True, **roles_and_opts). `qb.chart("?")` prints the catalog.
-    editable=True stores the source columns next to the plot (<=500k rows) so the viewer's "Edit chart" can change type/axes/aggregation."""
+    editable=True stores the source next to the plot (<=500k rows; all columns of a small frame, else only the used ones) so the viewer's "Edit chart" can change type/axes/aggregation."""
     if type == "?":
         return print(catalog_text())
     type, kw = resolve(type, kw)
@@ -334,7 +334,7 @@ def draw(type, data=None, *, title=None, tab=None, id=None, height=None, editabl
             print(f"qb.chart({type!r}): Edit chart is off for {df.height:,} rows (limit {EDIT_MAX:,}); aggregate first or pass editable=False")
         else:
             used = list(dict.fromkeys(n for v in roles.values() for n in ([v] if isinstance(v, str) else v)))
-            src, o["chart"] = df.select(used), {"type": c.name, "roles": roles, "opts": opts}
+            src, o["chart"] = (df if df.width <= 40 and df.height * df.width <= EDIT_CELLS else df.select(used)), {"type": c.name, "roles": roles, "opts": opts}
     from ..show import show
     return show(sp, sp["layout"]["title"]["text"], tab, id, "plot", _src=src, **o)
 

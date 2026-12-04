@@ -1,5 +1,6 @@
 // Qubit results viewer: cards, tabs, run history, virtual table, Plotly, sandboxed HTML. Mountable: mount(container, deps).
 // deps = { token, C (token reader), ic (icon), menu, toast, runsel?, colsBtn? }. Nothing here hard-codes a colour; all text via textContent.
+import { resolve, MAP } from '/static/tokens.js';
 const h = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const OPS = { contains: 'contains', '=': '=', '!=': '!=', '>': '>', '>=': '>=', '<': '<', '<=': '<=', between: 'between', isnull: 'is null' };
 const TONE = { gain: 'var(--gain)', loss: 'var(--loss)', accent: 'var(--accent)', amber: 'var(--amber)', violet: 'var(--violet)' };
@@ -49,7 +50,10 @@ export function mount(container, deps) {
       colorscale: { sequential: [[0, c.bg], [1, c.way[0]]], diverging: [[0, c.down], [0.5, c.grid], [1, c.up]] } },
       data: { candlestick: [{ increasing: { line: { color: c.up } }, decreasing: { line: { color: c.down } } }], ohlc: [{ increasing: { line: { color: c.up } }, decreasing: { line: { color: c.down } } }] } };
   }
-  const figure = (spec, p, size, narrow) => ({ data: structuredClone(spec.data || []), layout: { margin: { l: narrow ? 44 : 56, r: narrow ? 12 : 24, t: 40, b: 44 }, ...structuredClone(spec.layout || {}), template: template(p, narrow), ...(size ? { width: size[0], height: size[1], autosize: false } : { autosize: true }) } });
+  const figure = (spec, p, size, narrow) => { // the ONE place a spec becomes a Plotly figure (card, theme toggle, PNG/4K/SVG/clipboard, report, pop-out): "@token" colours are resolved here, on a clone
+    const f = { data: structuredClone(spec.data || []), layout: structuredClone(spec.layout || {}) }; resolve(f, (n) => C(MAP[p][n]));
+    return { data: f.data, layout: { margin: { l: narrow ? 44 : 56, r: narrow ? 12 : 24, t: 40, b: 44 }, ...f.layout, template: template(p, narrow), ...(size ? { width: size[0], height: size[1], autosize: false } : { autosize: true }) } };
+  };
   async function toImage(spec, p, fmt, w, hgt) { // renders offscreen so export size/palette do not depend on the card
     const d = h('div', { style: `position:fixed;left:-99999px;top:0;width:${w}px;height:${hgt}px` }); document.body.append(d);
     try { const f = figure(spec, p, [w, hgt]); await Plotly.newPlot(d, f.data, f.layout, { staticPlot: true }); return await Plotly.toImage(d, { format: fmt, width: w, height: hgt }); } finally { Plotly.purge(d); d.remove(); }

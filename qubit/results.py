@@ -13,6 +13,8 @@ DERIVED = re.compile(r"d[0-9]{1,4}\.parquet")  # tables derived by the server (s
 AGGS = {"count", "sum", "mean", "min", "max", "median", "std"}
 NEEDS_NUM = {"sum", "mean", "median", "std"}
 CHARTS = {"histogram", "line", "scatter", "box"}
+SRC_FILE = re.compile(r"[0-9]{1,9}\.src\.parquet")  # editable-plot source columns written by qb.chart (never user-named)
+CHART_ROWS, CHART_OPT_LEN = 2_000_000, 64
 MAX_GROUPS, MAX_DERIVED, LINE_PTS, SCATTER_PTS, BOX_CATS = 100_000, 50, 2000, 5000, 30
 OPS = {"contains", "=", "!=", ">", ">=", "<", "<=", "between", "isnull"}
 MIME = {"json": "application/json", "html": "text/plain; charset=utf-8", "png": "image/png", "jpg": "image/jpeg",
@@ -21,6 +23,10 @@ MIME = {"json": "application/json", "html": "text/plain; charset=utf-8", "png": 
 
 class ResultError(ValueError):
     """Bad client input (run id, item, filter): the server maps it to HTTP 400/404."""
+
+
+class ChartError(ResultError):
+    """Invalid chart request (always HTTP 400, even when the message says 'missing role')."""
 
 
 def atomic_json(p: Path, obj) -> None:
@@ -139,6 +145,16 @@ class RunStore:
         if not p.is_file():
             raise ResultError("data file missing")
         return p
+
+
+    def chart_source(self, rid: str, n) -> Path:
+        """Data behind a chart request: a table's Parquet (also derived tables, n < 0) or an editable plot's <n>.src.parquet."""
+        if isinstance(n, int) and not isinstance(n, bool) and n >= 0 and self.item(rid, n).get("kind") == "plot":
+            p = self.dir(rid) / "data" / f"{n}.src.parquet"
+            if not SRC_FILE.fullmatch(p.name) or not p.is_file():
+                raise ResultError("this plot has no editable source (draw it with qb.chart(..., editable=True))")
+            return p
+        return self.file(rid, n)
 
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -355,7 +371,89 @@ def summary(p: Path, req: dict, filters=None, search="") -> dict:
     return {"n": n, "file": file, "rows": df.height, "truncated": df.height >= MAX_GROUPS, "columns": [{"name": c, "dtype": str(t)} for c, t in df.schema.items()]}
 
 
+def columns(p: Path) -> list:
+    """[{name, dtype}] of a table / plot source (for the chart dialog's column pickers)."""
+    return [{"name": c, "dtype": str(t)} for c, t in _lazy(p)[0].collect_schema().items()]
+
+
+def catalog() -> list:
+    """Chart registry for the viewer's chart dialog: ready + planned types, roles parsed ({name, dtypes, optional, multi})."""
+    from qb import charts as qc
+    ready = [(c.name, c.family, c.lib, c.tier, "ready", c.rolespec, c.opts, c.desc) for c in qc.CHARTS.values()]
+    planned = [(n, f, lib, t, "planned", r, (), d) for n, f, t, lib, r, d in qc._planned()]
+    return [{"type": n, "family": f, "lib": lib, "tier": t, "status": st, "desc": d, "opts": sorted(set(o) | qc.COMMON if st == "ready" else ()),
+             "roles": [{"name": k, "dtypes": list(v[0]), "optional": v[1], "multi": v[2]} for k, v in qc.parse_roles(r).items()]} for n, f, lib, t, st, r, o, d in ready + planned]
+
+
+def _opt(v):
+    if v is None or isinstance(v, (bool, str)) and len(str(v)) <= CHART_OPT_LEN:
+        return v
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 1e12 and v == v:
+        return v
+    if isinstance(v, list) and len(v) <= 16 and all(isinstance(i, (int, float, str)) and not isinstance(i, bool) and len(str(i)) <= CHART_OPT_LEN for i in v):
+        return v
+    raise ChartError("invalid chart option value")
+
+
+def chart_registry(p: Path, req: dict, sort=None, filters=None, search="") -> dict:
+    """req = {type, roles:{role: column | [columns]}, opts:{..}} (option keys may also sit at the top level). Runs on the CURRENT filter + sort view.
+    Everything is validated against the registry (type incl. aliases, roles, dtype classes, option whitelist + clamps) on an EMPTY frame first; only the used columns are collected."""
+    from qb import charts as qc
+    t = req.get("type")
+    if not isinstance(t, str) or len(t) > 40:
+        raise ChartError("invalid chart request")
+    roles, extra = req.get("roles"), req.get("opts", {})
+    if not isinstance(roles, dict) or not isinstance(extra, dict) or len(roles) > 16 or len(extra) > 32:
+        raise ChartError("invalid chart request")
+    lf, pl, schema = _query(p, sort, filters, search)
+    try:
+        t, pre = qc.resolve(t, {})
+        c = qc.get(t)
+        kw = {**pre}
+        for k, v in roles.items():
+            if k not in c.roles or not (isinstance(v, str) and len(v) <= 200 or isinstance(v, list) and len(v) <= 64 and all(isinstance(i, str) and len(i) <= 200 for i in v)):
+                raise ChartError(f"chart {c.name!r}: invalid role {str(k)[:40]!r}")
+            kw[k] = v
+        for k, v in {**{k: v for k, v in req.items() if k not in ("type", "roles", "opts")}, **extra}.items():
+            if k in c.roles:
+                continue  # a role named at the top level is ignored: roles only come from `roles`
+            if k not in qc.COMMON and k not in c.opts:
+                raise ChartError(f"chart {c.name!r}: unknown option {str(k)[:40]!r}")
+            kw[k] = _opt(v)
+        _, broles, bopts = qc.bind(c, pl.DataFrame(schema=schema), kw)  # validation only: no rows are read
+        used = list(dict.fromkeys(n for v in broles.values() for n in ([v] if isinstance(v, str) else v)))
+        if any(opt and multi and r not in broles for r, (_, opt, multi) in c.roles.items()):  # optional column lists default to "all columns" (corr_matrix cols=...)
+            used = list(schema)[:200]
+        total = lf.select(pl.len()).collect().item()
+        df = lf.select(used).collect() if total <= CHART_ROWS else lf.select(used).collect().gather_every(-(-total // CHART_ROWS))
+        d2, r2, o2 = qc.bind(c, df, kw)
+        sp = qc._build(c, d2, r2, o2, None)
+    except ResultError:
+        raise
+    except ValueError as e:
+        raise ChartError(str(e))
+    except Exception as e:  # a builder tripped over odd data: a clear 400, never a stack trace
+        raise ChartError(f"cannot draw {t!r} from these columns ({type(e).__name__})")
+    sp = _plain(sp)
+    if total > CHART_ROWS:
+        sp["sampled"] = [total, df.height]
+    return sp
+
+
+def _plain(o):
+    """numpy / datetime64 / polars values -> JSON-able Python (same conversion qb.show uses for plots)."""
+    from qb.show import _json
+    return _json(o)
+
+
 def chart(p: Path, req: dict, sort=None, filters=None, search="") -> dict:
+    """Table/plot-source -> Plotly spec. A request with `roles` is registry driven (chart_registry); the original {type: histogram|line|scatter|box, x, y, by, bins} form keeps working."""
+    if isinstance(req, dict) and "roles" in req:
+        return chart_registry(p, req, sort, filters, search)
+    return chart_legacy(p, req, sort, filters, search)
+
+
+def chart_legacy(p: Path, req: dict, sort=None, filters=None, search="") -> dict:
     """Server-side aggregate/bin of the (filtered, sorted) table into a small Plotly spec: histogram | line (y vs row/x) | scatter | box by category."""
     import numpy as np
     from qb.show import lttb
