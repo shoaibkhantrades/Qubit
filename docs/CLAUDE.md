@@ -176,6 +176,7 @@ Everything below is `import qb`; outside Qubit (no `QB_RUN_DIR`) each call print
 | `surface3d` | relationship | `x:num y:num z:num` | 3-D surface of z over a bins x bins grid of (x, y) (agg mean|sum|count|min|max, default mean); cells without points stay empty. WebGL: rotate with the mouse. |
 | `ternary` | relationship | `a:num b:num c:num color:cat?` | Three-part composition scatter: every row is rescaled so a + b + c = 100% (rows with a negative part or a zero sum are rejected/dropped); optional colour split, at most 20k points. |
 | `calendar_heatmap` | time | `x:time y:num` | GitHub-style calendar: one cell per day (weeks across, Mon..Sun down, one panel per year, newest 8), agg (default sum) of y per day, month labels on top; diverging scale when values cross 0. |
+| `fan_chart` | time | `x:time|num y:num* actual:num?` | Fan / percentile cone: y = quantile columns in ascending order (odd count, middle = median line); pairs from the outside in become shaded bands; optional actual path. |
 | `gantt` | time | `task:cat start:time end:time color:cat?` | Timeline of bars from start to end, one row per task in data order (a task repeated = several bars on its row, e.g. trades per symbol); optional colour split. Rows with end < start are rejected. |
 | `kagi` | time | `x:time|num|cat close:num` | Kagi chart, close based, time ignored: a vertical line reverses when price retraces by reversal=<abs> or pct=% (default 4); thick = broke the previous high, thin = broke the previous low. |
 | `point_figure` | time | `x:time|num|cat close:num high:num? low:num?` | Point & figure (X rising / O falling columns), close based: box=<size> or atr=N (as renko), reversal=<boxes> (default 3). |
@@ -187,7 +188,7 @@ Everything below is `import qb`; outside Qubit (no `QB_RUN_DIR`) each call print
 | `tree` | composition | `path:cat*? parent:cat? child:cat? value:num?` | Collapsible tree from path columns root -> leaf (value summed up the tree, rows counted without value) OR a parent + child edge list (value = the child's own value, as given); layout=orthogonal (orient=LR|RL|TB|BT) | radial; depth = levels open at start; max_nodes (default 5000) keeps the top levels (badge `sampled`). A nested dict goes through qb.charts.net.tree_option. |
 | `graph` | flow | `source:cat target:cat value:num?` | Node-link graph from an edge list (duplicate source/target rows are summed; no value = row count): node size = total weight; layout=force (computed in the browser, dragging works) | circular; directed=True adds arrows; max_nodes (default 5000) keeps the strongest nodes (badge `sampled`); force falls back to circular above 1500 nodes. |
 
-Planned, tier B (Plotly exotic): error_bar, forest, tornado, letter_value, rug, split_violin, funnel_area, icicle, bland_altman, calibration, confusion_matrix, joint, lag_plot, lift_curve, pr_curve, residuals, roc_curve, depth_chart, drawdown, event_fan, fan_chart, heikin_ashi, horizon, monthly_returns, polar_line, range_area, rolling_stat, seasonal_subseries, spaghetti, volume_profile
+Planned, tier B (Plotly exotic): error_bar, forest, tornado, letter_value, rug, split_violin, funnel_area, icicle, bland_altman, calibration, confusion_matrix, joint, lag_plot, lift_curve, pr_curve, residuals, roc_curve, depth_chart, drawdown, event_fan, heikin_ashi, horizon, monthly_returns, polar_line, range_area, rolling_stat, seasonal_subseries, spaghetti, volume_profile
 
 Planned, tier C (ECharts): pictorial_bar, liquid, heatmap_large, scatter_large, calendar, candlestick_large, line_large, themeriver, chord, multi_gauge
 
@@ -213,6 +214,35 @@ All B charts are registry entries with `tier="B"`, a `sample()` and a test in `t
 - **Report / pop-out**: pop-out renders the same module; the HTML report embeds a static light-palette PNG (a force layout is not reproducible, and ECharts would add 1 MB).
 - **Not done yet** (next batch): network (roles), arc_diagram, flow_chart, pictogram, chord (approx), large-data variants. The viewer's table Plot dialog is still the legacy histogram/line/scatter/box one; it only understands `{kind:"echarts"}` answers once it calls registry types.
 - Gallery: `workspace/examples/chart_gallery_c.py` (tab "Network & hierarchy", checklist printed to the Output panel).
+
+<!-- verify:start -->
+## Edge verification (Phase 6b, `qb/verify.py`)
+
+`v = qb.verify(sweep_or_backtest, variant="best"|row, rank=k, id=..., tests="all"|[...], n_random=5000, n_mc=5000, seed=0, thresholds=None, data=None, alpha=0.10, wfa=None, pbo_S=16)` -> `VerifyResult` (`.verdict` PASS|WARN|FAIL, `.reasons` 3-6 lines, `.checks` polars table, `.tests` {name: Test}, `.summary()`); `qb.show(v)` = tabs Verdict / Robustness / Monte Carlo / Walk-forward. `sw.verify(...)` is attached to qb.sweep's Result classes when `qb.verify` is imported (one-line `verify` method patched into `qb/sweep.py` by the P6b install step). Tests: `dsr pbo random mc robust wfa fdr spa cpcv regime clusters`.
+
+**Inputs** (duck-typed, `_from_obj`): a sweep store folder (`variants.parquet` + `returns.npy` [+ `meta.json` `day0`]) or an object with `.path` to one, or `.data`/attributes `variants` + `returns`; a dict `{"returns": R, "variants": df, "dates", "replay"}`; a `qb.verify.Pack`; or a `qb.backtest` result (`data=df` enables random tests / cost / delay). `returns.npy` rows map to variants via a `row` column (-1 = not stored), a boolean `stored` column, or 1:1. R = DAILY returns (variants x calendar days, 0 on empty days, 365/yr), the variants table holds ALL trials with an annualised `sharpe` (trial count N = its rows). Param columns = numeric columns that are not engine METRICS / id-like. `replay(i, mult=1.0, d=None)` -> `engine.simulate` dict enables cost/delay stress and random tests. `qb.verify.grid(df, kernel, {param: values}, risk, delay, bps, keep=2000, n_random_keep=1000)` is a minimal in-memory sweep on the P6a engine (metrics for all, daily returns for top-`keep` by Sharpe + random rows) used by the null test.
+
+| test | question it answers | notes |
+|---|---|---|
+| `psr` (PSR, MinTRL) | is THIS Sharpe > benchmark, given skew/kurtosis and length? | single hypothesis, NO trial correction |
+| `dsr` (Deflated Sharpe) | is the best Sharpe more than the max expected from N trials of pure noise? | SR0 = E[max] (B&LdP 2014) with V[SR] over all trials; N = all variants (conservative when they are correlated; `dsr_neff` uses N_eff) |
+| `pbo` (CSCV) | does picking the IS-best generalise? | PBO = P(IS-best below OOS median); `p_oos_loss` = P(IS-best loses OOS). Rank based: a real edge on a plateau of near-equal variants still gives PBO ~0.5+, so high PBO with rare OOS losses is a WARN ("pick from the plateau"), FAIL only together with OOS losses |
+| `random` timing / coin-flip | is the entry timing / direction better than chance? | same trades (lengths, sides, count) at random non-overlapping times / random +-1 sides; bar-level net returns for strategy and null alike; numba kernel `_rand_kernel` |
+| `sign_flip` | is the mean daily return different from 0 (symmetric null)? | daily returns x random sign |
+| `mc` (Monte Carlo) | what range of equity / drawdown is plausible? | stationary bootstrap (block ~T^(1/3)) cone 5/25/50/75/95, final-equity + max-DD distributions, Sharpe CI; trade shuffle (DD) + trade bootstrap (final) |
+| `robust` | does it survive neighbours, costs x1/2/3/5, delay 1/2/3, every year? | neighbourhood plateau = mean(neighbours)/target (grid +-1 step, else kNN in rank-scaled param space); heatmap over the 2 params with most values |
+| `wfa` | does IS selection work going forward? | from R, no re-run: rolling (or anchored) IS -> best -> OOS stitched; per-window table, IS-best OOS rank |
+| `fdr` | how many variants are significant after BH-FDR? | one-sided t of mean daily return from each variant's Sharpe, BH over ALL trials (`qb.stats.bh_fdr`) |
+| Tier 2 `spa`, `cpcv`, `regime`, `clusters` | Hansen SPA / White RC p (bench 0); purged k-fold OOS; Sharpe in high/low vol and trend/range market regimes; N_eff = (sum l)^2/sum l^2 | SPA/RC over the stored rows; regimes use past-only trailing windows split at the full-sample median (descriptive) |
+
+**Verdict** (`edge_verdict(values, thresholds, sweep)`, defaults in `THRESHOLDS`, `(pass, warn)`, override with `thresholds={"dsr": (0.99, 0.9)}`): dsr (0.95, 0.80), p_oos_loss <= (0.10, 0.25), wfa_sharpe (0.5, 0.0) are CORE: any core FAIL = **FAIL** ("no evidence of edge"). Other checks: pbo <= (0.25, 0.50), p_timing/p_coin/p_signflip <= (0.05, 0.10), q_fdr <= (0.10, 0.25), plateau (0.5, 0.25), cost_x2_sharpe / delay2_sharpe (0, -0.25), years_positive (0.6, 0.5), n_trades (100, 30), p_spa <= (0.05, 0.10), psr (0.95, 0.80). Any non-core FAIL, a core WARN or >= 3 WARN = **WARN** ("inconclusive"); else **PASS** ("consistent with an edge ... not a guarantee of future profit"). A single backtest (no sweep) is capped at WARN: the number of trials behind it is unknown.
+
+**What the verdict means and does not**: PASS = the result is unlikely to be pure data snooping on THIS data, market and cost model. It is not a forecast, not a profit guarantee, and says nothing about capacity. Limitations: one market/period (regime change), survivorship (delisted coins: see `qb.data.symbols`), execution (fills at the open, no slippage model beyond bps, no liquidity/funding unless modelled), DSR assumes trials ~ normal Sharpes and N counts every trial you looked at (including earlier sweeps you threw away: pass a bigger table or `dsr(r, N_total, ...)`), PBO/CSCV assumes exchangeable blocks (16 blocks, overlapping-day effects ignored), bootstrap/SPA assume stationarity, random tests are NOT selection-aware (the best of 100k variants beats random timing: that is why DSR/PBO/WFA are core).
+
+**Null test (the honesty demo)**: `qb.verify.null_test(n_variants=100_000, bars=17_520, seed=0, edge=0.0, data=None)` sweeps an SMA-cross grid on a SYNTHETIC random walk (`qb.verify.synthetic`; `edge>0` plants hidden trend regimes) and verifies the best variant; `false_positive_rate(n_runs, n_variants, bars)` -> (table, share of PASS on no-edge data). Measured (2-core sandbox, numba): 100k variants x 17,520 bars + all tests ~25 s, best in-sample Sharpe 1.57 -> FAIL (DSR 0.41, PBO 94%); planted edge 0.08 -> PASS; false positive rate 0/20 (2000 variants each). Examples: `workspace/examples/verify/01_null_test.py`, `02_btc_sweep_verify.py`.
+
+**Cookbook**: sweep (`qb.sweep` or `qb.verify.grid`) -> `v = qb.verify(sw)` -> read `v.reasons` -> if PASS/WARN replay the chosen variant (`pk.replay(row)` / `qb.backtest`) -> report (`qb.show(v)`, Output > Export HTML report). Never re-sweep after reading the verdict without counting the new trials into N.
+<!-- verify:end -->
 
 ## Research recipes (Phase 4b; runnable: `workspace/examples/cookbook/01..06`)
 
@@ -257,5 +287,5 @@ Current: plotly.js-dist-min 2.35.2 (`plotly.min.js`, UMD, loaded before the Mona
 
 P1 walking skeleton (done) | P2 result protocol + viewer (done) | P2.5 viewer hardening (done) | P2.6 advanced output (Tier A done) | P3 crypto data (Binance Vision -> Parquet/Polars; done, verified on the real network for spot + um) |
 P4 research library (4a perf/backtest/views done; 4b ta/stats/study/across/cookbook done) | P5 chart registry (100+ charts, Plotly/ECharts/D3) |
-P6 optimization + edge verification | P7 editor power (Problems/Ruff, autocomplete, terminal, cells) |
+P6 optimization + edge verification (6b edge verification done) | P7 editor power (Problems/Ruff, autocomplete, terminal, cells) |
 P8 exotic charts + studio mode | P9 CI/docs/v1.0.

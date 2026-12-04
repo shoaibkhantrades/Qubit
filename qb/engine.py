@@ -1,0 +1,215 @@
+"""qb.engine: the sweep engine core (numba). One strategy variant = signal kernel -> target position per bar -> `_sim` -> daily returns + streaming
+metrics. Semantics are documented in docs/CLAUDE.md "Sweep engine". Position x[k] is executed at the OPEN of bar k from the target the kernel
+computed at the CLOSE of bar k-delay; the candle k-1 return (open[k-1] -> open[k], booked at bar k exactly like qb.backtest price="open") is earned
+by the position executed at open[k-1]. Intrabar SL/TP/trailing act on that candle's high/low. Everything here is plain loops over float64 arrays."""
+import math
+
+import numpy as np
+
+from .jit import HAVE, njit, prange
+
+DAY = 86_400_000
+VERSION = "1"  # bump when engine semantics change: it is part of the sweep id
+METRICS = ("total_return", "cagr", "vol", "sharpe", "sortino", "max_dd", "calmar", "n_trades", "win_rate", "profit_factor", "avg_trade", "exposure", "turnover")
+MAX_PARAMS = 8
+
+
+@njit
+def _sign(x):
+    return 1.0 if x > 0 else (-1.0 if x < 0 else 0.0)
+
+
+@njit
+def _stop(s, ep, ext, o, h, l, sl, tp, tr):
+    """One candle (o, h, l) held by a trade entered at `ep` (side s) whose best price so far is `ext`. sl/tp/tr are fractions, 0 = off.
+    Returns (hit, exit_price, new_ext). Order inside the candle is unknown, so it is worst-case: the trail is raised by this candle's own
+    extreme first; a stop beats the take-profit; a gap open beyond the stop fills at the open (worse), a take-profit fills at its level."""
+    if s > 0:
+        lv = ep * (1.0 - sl) if sl > 0 else -np.inf
+        lp = max(lv, ext * (1.0 - tr)) if tr > 0 else lv
+        if o <= lp:
+            return True, o, ext
+        ext = max(ext, h)
+        ln = max(lv, ext * (1.0 - tr)) if tr > 0 else lv
+        if l <= ln:
+            return True, ln, ext
+        if tp > 0 and h >= ep * (1.0 + tp):
+            return True, ep * (1.0 + tp), ext
+    else:
+        lv = ep * (1.0 + sl) if sl > 0 else np.inf
+        lp = min(lv, ext * (1.0 + tr)) if tr > 0 else lv
+        if o >= lp:
+            return True, o, ext
+        ext = min(ext, l)
+        ln = min(lv, ext * (1.0 + tr)) if tr > 0 else lv
+        if h >= ln:
+            return True, ln, ext
+        if tp > 0 and l <= ep * (1.0 - tp):
+            return True, ep * (1.0 - tp), ext
+    return False, o, ext
+
+
+@njit
+def _summary(daily, fixed, ntr, nwin, gp, gl, tsum, expo, nbars, turn, m):
+    """Daily returns (calendar grid, 0 on days without bars) -> the 13 METRICS, same conventions as qb.perf on the daily frame (365 d/yr, ddof=1)."""
+    nd = len(daily)
+    s, eq, peak, mdd = 0.0, 1.0, 1.0, 0.0
+    for t in range(nd):
+        s += daily[t]
+        eq = eq + daily[t] if fixed else eq * (1.0 + daily[t])
+        peak = max(peak, eq)
+        mdd = min(mdd, eq / peak - 1.0) if peak > 0 else mdd
+    mu = s / nd
+    v, dn = 0.0, 0.0
+    for t in range(nd):
+        v += (daily[t] - mu) ** 2
+        dn += min(daily[t], 0.0) ** 2
+    sd = math.sqrt(v / (nd - 1)) if nd > 1 else np.nan
+    dsd = math.sqrt(dn / nd)
+    cagr = eq ** (365.25 / nd) - 1.0 if eq > 0 else np.nan
+    m[0] = eq - 1.0
+    m[1] = cagr
+    m[2] = sd * math.sqrt(365.0)
+    m[3] = mu / sd * math.sqrt(365.0) if sd > 1e-12 else np.nan
+    m[4] = mu / dsd * math.sqrt(365.0) if dsd > 0 else np.nan
+    m[5] = mdd
+    m[6] = cagr / abs(mdd) if mdd < 0 else np.nan
+    m[7] = ntr
+    m[8] = nwin / ntr if ntr > 0 else np.nan
+    m[9] = gp / gl if gl > 0 else (np.inf if gp > 0 else np.nan)
+    m[10] = tsum / ntr if ntr > 0 else np.nan
+    m[11] = expo / nbars
+    m[12] = turn / (nd / 365.0)
+
+
+@njit
+def _sim(pos, o, h, l, ts, day0, delay, bps, lev, fixed, sl, tp, tr, mh, daily, m, full, rb, xb, trs, acc):
+    """Simulate ONE variant. `daily` (nd, zeros) receives the daily returns, `m` (13) the metrics. full=True also fills rb (bar returns),
+    xb (position after execution), trs (one row per trade: entry bar, exit bar, side, entry px, exit px, fee, ret) and acc = [gross, costs]."""
+    n = len(o)
+    cost = lev * bps
+    xp, ep, ext, tl, tf, dr, latch, turn, gp, gl, tsum = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    held, ntr, nwin, expo, ent = 0, 0, 0, 0, 0
+    day = ts[0] // DAY - day0
+    for k in range(n):
+        d = ts[k] // DAY - day0
+        if d != day:
+            daily[day] = dr
+            dr, day = 0.0, d
+        hit, px, xq, cs, gross = False, o[k], xp, 0.0, 0.0
+        if k > 0 and xp != 0.0:  # candle k-1 was held by xp
+            s = _sign(xp)
+            hit, spx, ext = _stop(s, ep, ext, o[k - 1], h[k - 1], l[k - 1], sl, tp, tr)
+            px = spx if hit else o[k]
+            gross = xp * lev * (px / o[k - 1] - 1.0)
+            held += 1
+            expo += 1
+            if hit:
+                cs, xq, latch = cost * abs(xp), 0.0, s
+        if (not hit) and xq != 0.0 and mh > 0 and held >= mh:  # max_hold reached: leave at this open, latched like a stop
+            latch = _sign(xq)
+        tg = pos[k - delay] if k >= delay else 0.0
+        tg = 0.0 if tg != tg else min(1.0, max(-1.0, tg))
+        if latch != 0.0:  # stopped-out latch: stay flat until the signal goes flat or flips
+            if _sign(tg) == latch:
+                tg = 0.0
+            else:
+                latch = 0.0
+        sg, sq = _sign(tg), _sign(xq)
+        start = sg != 0.0 and sg != sq
+        c_old = cs + (cost * abs(tg - xq) if sg == sq else cost * abs(xq))
+        c_new = cost * abs(tg) if start else 0.0
+        p_old, p_new = gross - c_old, -c_new
+        r = p_old + p_new if fixed else max((1.0 + p_old) * (1.0 + p_new) - 1.0, -1.0)
+        if xp != 0.0:
+            tl += p_old if fixed else math.log1p(max(p_old, -1.0 + 1e-12))
+            tf += c_old
+            if hit or sg != sq:  # trade closed
+                tret = tl if fixed else math.expm1(tl)
+                if full:
+                    trs[ntr, 0], trs[ntr, 1], trs[ntr, 2], trs[ntr, 3], trs[ntr, 4], trs[ntr, 5], trs[ntr, 6] = ent, k - 1 if hit else k, _sign(xp), ep, px, tf, tret
+                ntr += 1
+                nwin += 1 if tret > 0 else 0
+                gp += max(tret, 0.0)
+                gl += max(-tret, 0.0)
+                tsum += tret
+                tl, tf = 0.0, 0.0
+        if start:
+            tl, tf = (p_new if fixed else math.log1p(p_new)), c_new
+            ep, ext, held, ent = o[k], o[k], 0, k
+        if tg == 0.0:
+            held = 0
+        turn += abs(xq - xp) + abs(tg - xq)
+        dr = dr + r if fixed else (1.0 + dr) * (1.0 + r) - 1.0
+        if full:
+            rb[k], xb[k] = r, tg
+            acc[0] += gross
+            acc[1] += c_old + c_new
+        xp = tg
+    daily[day] = dr
+    if xp != 0.0:  # an open trade is closed at the last open
+        tret = tl if fixed else math.expm1(tl)
+        if full:
+            trs[ntr, 0], trs[ntr, 1], trs[ntr, 2], trs[ntr, 3], trs[ntr, 4], trs[ntr, 5], trs[ntr, 6] = ent, n - 1, _sign(xp), ep, o[n - 1], tf, tret
+        ntr += 1
+        nwin += 1 if tret > 0 else 0
+        gp += max(tret, 0.0)
+        gl += max(-tret, 0.0)
+        tsum += tret
+    _summary(daily, fixed, ntr, nwin, gp, gl, tsum, expo, n, turn, m)
+    return ntr
+
+
+def _adapt(f, k):
+    """Strategy kernel f(o,h,l,c,v,ts,p0..pk-1) -> call(o,h,l,c,v,ts,p) taking the params as one float64 row (numba cannot splat an array)."""
+    if k > MAX_PARAMS:
+        raise ValueError(f"a kernel takes at most {MAX_PARAMS} parameters (got {k})")
+    return (njit(lambda o, h, l, c, v, t, p: f(o, h, l, c, v, t)),
+            njit(lambda o, h, l, c, v, t, p: f(o, h, l, c, v, t, p[0])),
+            njit(lambda o, h, l, c, v, t, p: f(o, h, l, c, v, t, p[0], p[1])),
+            njit(lambda o, h, l, c, v, t, p: f(o, h, l, c, v, t, p[0], p[1], p[2])),
+            njit(lambda o, h, l, c, v, t, p: f(o, h, l, c, v, t, p[0], p[1], p[2], p[3])),
+            njit(lambda o, h, l, c, v, t, p: f(o, h, l, c, v, t, p[0], p[1], p[2], p[3], p[4])),
+            njit(lambda o, h, l, c, v, t, p: f(o, h, l, c, v, t, p[0], p[1], p[2], p[3], p[4], p[5])),
+            njit(lambda o, h, l, c, v, t, p: f(o, h, l, c, v, t, p[0], p[1], p[2], p[3], p[4], p[5], p[6])),
+            njit(lambda o, h, l, c, v, t, p: f(o, h, l, c, v, t, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7])))[k]
+
+
+def make_chunk(f, k):
+    """Compile (first run: slow, then cached) the parallel chunk runner for kernel f with k parameters:
+    run(o,h,l,c,ts, day0, nd, P(nv,k), R(nv,4: sl,tp,trail,max_hold), delay, bps, lev, fixed, store, metrics(nv,13), daily(nv,nd|1) f32)."""
+    call = _adapt(f, k)
+
+    @njit(parallel=True)
+    def run(o, h, l, c, v, ts, day0, nd, P, R, delay, bps, lev, fixed, store, metrics, daily):
+        e1, e2, e3, e4 = np.empty(1), np.empty(1), np.empty((1, 7)), np.empty(2)
+        for i in prange(P.shape[0]):
+            pos = call(o, h, l, c, v, ts, P[i])
+            dd = np.zeros(nd)
+            _sim(pos, o, h, l, ts, day0, delay, bps, lev, fixed, R[i, 0], R[i, 1], R[i, 2], R[i, 3], dd, metrics[i], False, e1, e2, e3, e4)
+            if store:
+                for t in range(nd):
+                    daily[i, t] = dd[t]
+    return run
+
+
+def arrays(df):
+    """polars klines frame -> contiguous (o, h, l, c, v, ts[int64 ms]) float64 arrays, validated."""
+    if df.height < 4 or not {"ts", "open", "high", "low", "close"} <= set(df.columns):
+        raise ValueError("data needs >= 4 rows and columns ts, open, high, low, close (+ volume)")
+    ts = df["ts"].dt.epoch("ms").to_numpy().astype(np.int64)
+    a = [np.ascontiguousarray(df[c].to_numpy(), dtype=np.float64) for c in ("open", "high", "low", "close")] + [np.ascontiguousarray(df["volume"].to_numpy() if "volume" in df.columns else np.zeros(df.height), dtype=np.float64)]
+    if (np.diff(ts) <= 0).any() or not all(np.isfinite(x).all() for x in a) or (a[0] <= 0).any() or (a[2] <= 0).any() or (a[1] < a[2]).any():
+        raise ValueError("data must be sorted by unique ts with finite positive prices and high >= low (qb.load(fill=...) / drop bad rows first)")
+    return (*a, ts)
+
+
+def simulate(f, k, arr, params, risk=(0, 0, 0, 0), delay=1, bps=5.0, lev=1.0, fixed=False):
+    """ONE variant, full output (replay): returns dict pos, x (position after execution), ret (bar returns), trades (n,7), daily, metrics, gross, costs."""
+    o, h, l, c, v, ts = arr
+    pos = np.asarray(f(o, h, l, c, v, ts, *params), dtype=np.float64)
+    day0, n = ts[0] // DAY, len(o)
+    nd = int(ts[-1] // DAY - day0 + 1)
+    daily, m, rb, xb, trs, acc = np.zeros(nd), np.zeros(len(METRICS)), np.zeros(n), np.zeros(n), np.zeros((n + 1, 7)), np.zeros(2)
+    nt = _sim(pos, o, h, l, ts, day0, int(delay), bps / 1e4, float(lev), bool(fixed), *map(float, risk), daily, m, True, rb, xb, trs, acc)
+    return {"pos": pos, "x": xb, "ret": rb, "trades": trs[:nt], "daily": daily, "metrics": dict(zip(METRICS, map(float, m))), "gross": float(acc[0]), "costs": float(acc[1])}

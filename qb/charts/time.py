@@ -431,3 +431,28 @@ def sparkline_grid(df, r, o):
                {"type": "scatter", "mode": "markers", "x": x[-1:], "y": y[-1:], "marker": {"color": "@gain" if up else "@loss", "size": 7}, "xaxis": "x" + k, "yaxis": "y" + k, "hoverinfo": "skip"}]
         ann.append({"text": f"<b>{nm}</b>  {y[-1]:.4g}", "xref": "paper", "yref": "paper", "x": x0, "y": y1, "xanchor": "left", "yanchor": "top", "showarrow": False})
     return {"data": tr, "layout": {**lay, "annotations": ann}}
+
+
+def _s_fan():
+    rng = np.random.default_rng(7)
+    paths = np.cumprod(1 + rng.normal(0.0005, 0.02, (400, 250)), axis=1)
+    q = np.quantile(paths, [0.05, 0.25, 0.5, 0.75, 0.95], axis=0)
+    return _pl().DataFrame({"day": np.arange(250), **{f"p{p}": q[i] for i, p in enumerate((5, 25, 50, 75, 95))}, "actual": paths[0]}), {"x": "day", "y": ["p5", "p25", "p50", "p75", "p95"], "actual": "actual"}
+
+
+@chart("fan_chart", "time", "x:time|num y:num* actual:num?", tier="B", sample=_s_fan)
+def fan_chart(df, r, o):
+    """Fan / percentile cone: y = quantile columns in ascending order (odd count, middle = median line); pairs from the outside in become shaded bands; optional actual path."""
+    ys = r["y"] if isinstance(r["y"], list) else [r["y"]]
+    if len(ys) % 2 == 0 or len(ys) < 3:
+        raise ValueError("fan_chart needs an odd number (>= 3) of quantile columns in ascending order, e.g. y=['p5','p25','p50','p75','p95']")
+    d = clean(df, [r["x"], *ys, *([r["actual"]] if r.get("actual") else [])]).sort(r["x"])
+    x, tr, h = arr(d[r["x"]]), [], len(ys) // 2
+    for i in range(h):
+        lo, hi = d[ys[i]].to_numpy(), d[ys[-1 - i]].to_numpy()
+        tr += [{"type": "scatter", "mode": "lines", "x": x, "y": lo, "line": {"width": 0}, "showlegend": False, "hoverinfo": "skip", "name": ys[i]},
+               {"type": "scatter", "mode": "lines", "x": x, "y": hi, "line": {"width": 0}, "fill": "tonexty", "fillcolor": f"@accent/{18 + 22 * i}", "name": f"{ys[i]}..{ys[-1 - i]}"}]
+    tr.append({"type": "scatter", "mode": "lines", "x": x, "y": d[ys[h]].to_numpy(), "line": {"color": "@accent", "width": 2}, "name": ys[h]})
+    if r.get("actual"):
+        tr.append({"type": "scatter", "mode": "lines", "x": x, "y": d[r["actual"]].to_numpy(), "line": {"color": "@amber", "width": 1.5}, "name": r["actual"]})
+    return {"data": tr, "layout": L(r, o, y="value")}

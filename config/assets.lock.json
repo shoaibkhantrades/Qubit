@@ -19,10 +19,6 @@
     "integrity": "sha512-hqJHYaQb5OptNunnyAnkHyM8aCjZ1MEIDTQu1iIbbTD/xops91NB5yq1ZK/dC2JDbVWtF23zUtl9JE2NqwT87A==",
     "tarball": "https://registry.npmjs.org/@xterm/xterm/-/xterm-5.5.0.tgz"
   },
-  "echarts@5.6.0": {
-    "integrity": "sha512-oTbVTsXfKuEhxftHqL5xprgLoc0k7uScAwtryCgWF6hPYFLRwOUHiFmHGCBKP5NPFNkDVopOieyUqYGH8Fa3kA==",
-    "tarball": "https://registry.npmjs.org/echarts/-/echarts-5.6.0.tgz"
-  },
   "monaco-editor@0.52.2": {
     "integrity": "sha512-GEQWEZmfkOGLdd3XK8ryrfWz3AIP8YymVXiPHEdewrUq7mh0qrKrfHLNCXcbB6sTnMLnOZ3ztSiKcciFUkIJwQ==",
     "tarball": "https://registry.npmjs.org/monaco-editor/-/monaco-editor-0.52.2.tgz"
