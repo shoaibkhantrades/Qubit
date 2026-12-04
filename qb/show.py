@@ -196,6 +196,7 @@ def show(obj, title=None, tab=None, id=None, kind=None, **opts):
     """Display obj in the Output panel (stdout when run outside Qubit). Same `id` replaces the earlier item."""
     if kind is None and hasattr(obj, "__qb_show__"):  # Result objects (qb.perf, qb.backtest, ...) show their own views
         return obj.__qb_show__(title, tab, id, **opts)
+    src = opts.pop("_src", None)  # qb.chart(editable=True): source columns stored next to the plot for "Edit chart"
     kind = kind or detect(obj)
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {KINDS}")
@@ -234,6 +235,8 @@ def show(obj, title=None, tab=None, id=None, kind=None, **opts):
             return print(f"[plot: {title or 'untitled'}, {len(spec.get('data', []))} traces]")
         it = _item(kind, title, tab, id, opts, file="")
         n = it["n"]
+        if src is not None:
+            _write(n, "src.parquet", _parquet(src))
         if full:  # full-resolution line data (.npy, memory-mapped by the server) so zooming can re-sample the visible range
             for i, (x, y, tm) in full.items():
                 for ax, a in (("x", x), ("y", y)):

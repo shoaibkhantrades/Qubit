@@ -6,7 +6,7 @@ RUN_DIR = os.environ.get("QB_RUN_DIR")  # per-run folder set by the Qubit runner
 from .show import clear, html, image, metrics, plot, progress, show, table, text  # noqa: E402,F401
 
 
-_RESEARCH = {"perf": ("perf", None), "backtest": ("backtest", None), "charts": ("charts", None), "trades": ("trades", None), "ta": ("ta", None), "stats": ("stats", None), "study": ("study", None), "across": ("study", "across"),
+_RESEARCH = {"perf": ("perf", None), "backtest": ("backtest", None), "charts": ("charts", None), "chart": ("charts", "draw"), "trades": ("trades", None), "ta": ("ta", None), "stats": ("stats", None), "study": ("study", None), "across": ("study", "across"),
              "view": ("result", "view"),
              "Result": ("result", "Result"), "Perf": ("perf", "Perf"), "Backtest": ("backtest", "Backtest")}
 
