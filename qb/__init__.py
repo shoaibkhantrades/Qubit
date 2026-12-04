@@ -3,7 +3,7 @@ import os
 
 __version__ = "0.1.0"
 RUN_DIR = os.environ.get("QB_RUN_DIR")  # per-run folder set by the Qubit runner (result protocol, see qb/show.py)
-from .show import clear, html, image, metrics, plot, progress, show, table, text  # noqa: E402,F401
+from .show import clear, echarts, html, image, metrics, plot, progress, show, table, text  # noqa: E402,F401
 
 
 _RESEARCH = {"perf": ("perf", None), "backtest": ("backtest", None), "charts": ("charts", None), "chart": ("charts", "draw"), "trades": ("trades", None), "ta": ("ta", None), "stats": ("stats", None), "study": ("study", None), "across": ("study", "across"),

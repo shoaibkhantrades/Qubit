@@ -26,6 +26,7 @@ try:
     assert get("/api/tree", {"X-Qubit-Token": token}).status == 200
     assert get("/vendor/monaco-editor/min/vs/loader.js").status == 200  # needs `qubit assets` first
     assert get("/static/app.js").status == 200
+    assert get("/static/echarts.js").status == 200 and get("/vendor/echarts/dist/echarts.min.js").status == 200  # P5c (needs `qubit assets`)
 
     with connect(f"ws://{base[len('http://'):]}/ws?token={token}") as ws:
         ws.send(json.dumps({"type": "run", "path": "examples/hello.py"}))

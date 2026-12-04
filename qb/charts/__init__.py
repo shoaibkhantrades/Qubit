@@ -209,7 +209,8 @@ _LIB = {"B": "plotly", "C": "echarts", "D": "d3"}
 
 # alias -> (canonical type, preset options): one implementation, several names people search for
 ALIASES = {"coxcomb": ("nightingale_rose", {}), "polar_area": ("nightingale_rose", {}), "polar_bar": ("nightingale_rose", {"scale": "radius"}), "mosaic": ("marimekko", {}),
-           "scatter_matrix": ("splom", {}), "parallel_categories": ("alluvial", {}), "timeline": ("gantt", {}), "euler": ("venn", {}), "stem_and_leaf": ("stem_leaf", {})}
+           "scatter_matrix": ("splom", {}), "parallel_categories": ("alluvial", {}), "timeline": ("gantt", {}), "euler": ("venn", {}), "stem_and_leaf": ("stem_leaf", {}),
+           "force_graph": ("graph", {"layout": "force"}), "decision_tree": ("tree", {})}
 
 
 def resolve(t, kw):
@@ -301,7 +302,7 @@ def bind(c, data, kw):
 
 def _build(c, df, roles, opts, title):
     sp = c.fn(df, roles, opts)
-    lay = sp.setdefault("layout", {})
+    lay = sp if c.lib == "echarts" else sp.setdefault("layout", {})  # an ECharts option carries its title at the top level
     if title or "title" not in lay:
         used = [n for v in roles.values() for n in ([v] if isinstance(v, str) else v)]
         lay["title"] = {"text": title or (c.title or f"{c.name.replace('_', ' ')}: " + ", ".join(dict.fromkeys(used))).format_map({k: ", ".join([v] if isinstance(v, str) else v) for k, v in roles.items()})}
@@ -309,7 +310,7 @@ def _build(c, df, roles, opts, title):
 
 
 def spec(type, data=None, *, title=None, **kw):
-    """Plotly spec (plain dict, semantic colour tokens only) for a registry chart; qb.chart shows it, views use it directly."""
+    """Spec (plain dict, semantic colour tokens only) for a registry chart: a Plotly figure, or an ECharts option for lib=\"echarts\" types; qb.chart shows it, views use it directly."""
     type, kw = resolve(type, kw)
     c = get(type)
     df, roles, opts = bind(c, data, kw)
@@ -336,7 +337,8 @@ def draw(type, data=None, *, title=None, tab=None, id=None, height=None, editabl
             used = list(dict.fromkeys(n for v in roles.values() for n in ([v] if isinstance(v, str) else v)))
             src, o["chart"] = (df if df.width <= 40 and df.height * df.width <= EDIT_CELLS else df.select(used)), {"type": c.name, "roles": roles, "opts": opts}
     from ..show import show
-    return show(sp, sp["layout"]["title"]["text"], tab, id, "plot", _src=src, **o)
+    ec = c.lib == "echarts"
+    return show(sp, (sp if ec else sp["layout"])["title"]["text"], tab, id, "echarts" if ec else "plot", _src=src, **o)
 
 
 def catalog():
@@ -516,3 +518,4 @@ def demo(kind, **kw):
 
 from . import comp, dist, rel, time  # noqa: E402,F401  (register the Tier A families)
 from . import finance, sets  # noqa: E402,F401  (P5b Tier B; the B charts of comp/dist/rel/time live in those modules)
+from . import net  # noqa: E402,F401  (P5c Tier C, ECharts: graph, tree)

@@ -111,4 +111,5 @@ def test_every_ready_chart_builds_through_the_endpoint(tmp_path, monkeypatch):
         n += 1
         r = G(c, H, f"{u}/{n}/chart", {"type": name, "roles": roles, "opts": opts})
         assert r.status_code == 200, (name, r.text[:200])
-        assert r.json()["data"] is not None
+        j = r.json()
+        assert (j["option"] if j.get("kind") == "echarts" else j["data"]) is not None

@@ -149,7 +149,7 @@ class RunStore:
 
     def chart_source(self, rid: str, n) -> Path:
         """Data behind a chart request: a table's Parquet (also derived tables, n < 0) or an editable plot's <n>.src.parquet."""
-        if isinstance(n, int) and not isinstance(n, bool) and n >= 0 and self.item(rid, n).get("kind") == "plot":
+        if isinstance(n, int) and not isinstance(n, bool) and n >= 0 and self.item(rid, n).get("kind") in ("plot", "echarts"):
             p = self.dir(rid) / "data" / f"{n}.src.parquet"
             if not SRC_FILE.fullmatch(p.name) or not p.is_file():
                 raise ResultError("this plot has no editable source (draw it with qb.chart(..., editable=True))")
@@ -434,6 +434,16 @@ def chart_registry(p: Path, req: dict, sort=None, filters=None, search="") -> di
         raise ChartError(str(e))
     except Exception as e:  # a builder tripped over odd data: a clear 400, never a stack trace
         raise ChartError(f"cannot draw {t!r} from these columns ({type(e).__name__})")
+    if c.lib == "echarts":  # an ECharts type answers {kind, option}: the viewer opens it as an echarts card (the builder's own node cap travels as `sampled`)
+        from qb.show import _ec, check_option
+        opt = _ec(sp)
+        samp = opt.pop("sampled", None)
+        out = {"kind": "echarts", "option": check_option(opt)}
+        if samp:
+            out["sampled"] = samp
+        if total > CHART_ROWS:
+            out["sampled"] = [total, df.height]
+        return out
     sp = _plain(sp)
     if total > CHART_ROWS:
         sp["sampled"] = [total, df.height]

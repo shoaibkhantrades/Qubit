@@ -1,6 +1,7 @@
-// Qubit results viewer: cards, tabs, run history, virtual table, Plotly, sandboxed HTML. Mountable: mount(container, deps).
+// Qubit results viewer: cards, tabs, run history, virtual table, Plotly, ECharts (echarts.js), sandboxed HTML. Mountable: mount(container, deps).
 // deps = { token, C (token reader), ic (icon), menu, toast, runsel?, colsBtn? }. Nothing here hard-codes a colour; all text via textContent.
 import { resolve, MAP } from '/static/tokens.js';
+import { echartsRenderer } from '/static/echarts.js';
 const h = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const OPS = { contains: 'contains', '=': '=', '!=': '!=', '>': '>', '>=': '>=', '<': '<', '<=': '<=', between: 'between', isnull: 'is null' };
 const TONE = { gain: 'var(--gain)', loss: 'var(--loss)', accent: 'var(--accent)', amber: 'var(--amber)', violet: 'var(--violet)' };
@@ -138,6 +139,7 @@ export function mount(container, deps) {
     },
     table(it, body, card) { return table(it, body, card); },
   };
+  R.echarts = echartsRenderer({ h, ic, C, palette, J, save, slug, toast, copyText }); // kind "echarts": frontend/echarts.js (lazy-loads the vendored ECharts on the first card)
 
   // ---- table: virtual grid, every page/sort/filter is a server request (polars scan_parquet) ----
   function table(it, body, card) {
@@ -261,7 +263,7 @@ export function mount(container, deps) {
       const fill = () => slot.replaceChildren(...fields[type.value]); type.onchange = fill; fill();
       panel('Plot from table', [row('Type', type), slot], async () => {
         const t = type.value, req = { type: t, x: t === 'line' ? xl.value || null : x.value, y: y.value, by: by.value, bins: +bins.value };
-        const sp = await J(`${url}/chart?req=${encodeURIComponent(JSON.stringify(req))}&${qs()}`); local({ kind: 'plot', title: sp.layout?.title?.text || 'Plot', spec: sp, opts: { height: 320 } });
+        const sp = await J(`${url}/chart?req=${encodeURIComponent(JSON.stringify(req))}&${qs()}`); local(sp.kind === 'echarts' ? { kind: 'echarts', title: sp.option?.title?.text || 'Chart', option: sp.option, opts: { height: 360, sampled: sp.sampled } } : { kind: 'plot', title: sp.layout?.title?.text || 'Plot', spec: sp, opts: { height: 320 } });
       });
     };
     bsum.onclick = () => {
@@ -393,6 +395,7 @@ export function mount(container, deps) {
         if (it.kind === 'text') e.text = it.text; else if (it.kind === 'metrics') e.metrics = it.metrics;
         else if (it.kind === 'plot') { const f = figure(it.spec || await J(`${c.base}/item/${it.n}/data`), 'chl'); e.fig = { data: f.data, layout: { ...f.layout, autosize: true, template: tpl } }; }
         else if (it.kind === 'table') { const r = await J(`${c.base}/item/${it.n}/rows?offset=0&limit=2000&sort=${encodeURIComponent(JSON.stringify(parseSort(it.opts?.sort, it.columns)))}&filter=[]&q=`); Object.assign(e, { cols: it.columns, rows: r.rows, total: it.rows, formats: it.opts?.formats || {} }); }
+        else if (it.kind === 'echarts') { try { e.img = await c.api.png('chl', 1280, 720, 2); } catch (x) { e.text = 'Chart not exported: ' + x.message; } } // static light-palette image: force layouts are not reproducible
         else if (it.kind === 'html') e.html = await (await GET(`${c.base}/item/${it.n}/data`)).text();
         else if (it.kind === 'image') e.img = await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); GET(`${c.base}/item/${it.n}/data`).then((r) => r.blob()).then((b) => fr.readAsDataURL(b)); });
         data.push(e);

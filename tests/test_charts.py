@@ -50,7 +50,7 @@ def test_data_forms_dict_arrays_and_lazy():
     assert ch.spec("histogram", np.arange(10.0))["data"] and ch.spec("histogram", pl.DataFrame({"a": [1.0, 2.0]}).lazy(), x="a")["data"]
 
 
-@pytest.mark.parametrize("name", sorted(ch.CHARTS))
+@pytest.mark.parametrize("name", sorted(n for n, c in ch.CHARTS.items() if c.lib == "plotly"))  # ECharts types: tests/test_echarts.py
 def test_every_ready_chart_sample_builds_clean_spec(name):
     sp = S(name)
     assert sp["data"] and isinstance(sp["layout"]["title"]["text"], str)

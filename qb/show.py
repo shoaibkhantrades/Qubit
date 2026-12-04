@@ -1,11 +1,11 @@
 """qb.show: result protocol, child side. Heavy payloads go to $QB_RUN_DIR/data/<n>.<ext> (tmp + os.replace, atomic),
 then ONE complete JSON line is appended to items.jsonl. Without QB_RUN_DIR everything falls back to stdout."""
-import base64, datetime as dt, io, itertools, json, os
+import base64, datetime as dt, io, itertools, json, math, os, re
 from pathlib import Path
 
 import numpy as np
 
-KINDS = ("text", "metrics", "table", "plot", "html", "image")
+KINDS = ("text", "metrics", "table", "plot", "html", "image", "echarts")
 _n = itertools.count(1)
 _TYPED = {"int8": "i1", "uint8": "u1", "int16": "i2", "uint16": "u2", "int32": "i4", "uint32": "u4", "float32": "f4", "float64": "f8"}
 _IMG = {b"\x89PNG": "png", b"\xff\xd8\xff": "jpg", b"GIF8": "gif", b"RIFF": "webp", b"<svg": "svg", b"<?xm": "svg"}
@@ -62,6 +62,61 @@ def _json(o):
     if isinstance(o, float) and o != o:
         return None
     return o
+
+
+# ---- kind "echarts": the option is DATA (pure JSON). No functions, no custom drawing: validated here, scrubbed again in the viewer ----
+EC_TOP = {"title", "tooltip", "legend", "grid", "xAxis", "yAxis", "polar", "radiusAxis", "angleAxis", "radar", "calendar", "parallel", "parallelAxis", "series", "color", "backgroundColor",
+          "textStyle", "visualMap", "dataset", "dataZoom", "aria", "animation", "animationDuration", "animationDurationUpdate", "animationEasing", "progressive", "progressiveThreshold", "useUTC"}
+EC_TYPES = {"graph", "tree", "treemap", "sankey", "line", "bar", "scatter", "effectScatter", "pie", "heatmap", "pictorialBar", "themeRiver", "sunburst", "funnel", "gauge", "radar", "boxplot", "candlestick", "parallel", "lines"}
+EC_BAD_KEYS = {"renderItem", "graphic", "toolbox", "brush"}  # custom drawing / remote images / UI that writes files: named renderers live in the frontend instead
+EC_SYM = {"symbol", "edgeSymbol", "icon"}  # keys whose strings may be image://<url> (a network request)
+EC_MAX_BYTES = 64_000_000
+
+
+def _ec(o):
+    """numpy / polars / datetime -> plain JSON values for an ECharts option (no Plotly typed arrays; NaN and inf become null)."""
+    o = _poly(o)
+    if isinstance(o, np.ndarray):
+        return _ec(o.astype("datetime64[ms]").astype(str).tolist() if o.dtype.kind == "M" else o.tolist())
+    if isinstance(o, np.generic):
+        o = o.item()
+    if isinstance(o, dict):
+        return {str(k): _ec(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_ec(v) for v in o]
+    if isinstance(o, (dt.datetime, dt.date)):
+        return o.isoformat()
+    return None if isinstance(o, float) and not math.isfinite(o) else o
+
+
+def check_option(opt, _key="", _d=0):
+    """Reject anything that is not plain chart data: unknown top-level fields, series types that need code (custom), renderItem/graphic/toolbox,
+    image:// symbols, non-template formatters. Returns the option; raises ValueError with the offending path."""
+    if _d == 0:
+        if not isinstance(opt, dict) or not isinstance(opt.get("series"), (list, dict)):
+            raise ValueError("echarts option must be a dict with a 'series' list")
+        bad = sorted(set(opt) - EC_TOP)
+        if bad:
+            raise ValueError(f"echarts option: unsupported field(s) {bad}; allowed: {sorted(EC_TOP)}")
+        for s in [opt["series"]] if isinstance(opt.get("series"), dict) else opt.get("series", []):
+            if not isinstance(s, dict) or s.get("type") not in EC_TYPES:
+                raise ValueError(f"echarts option: series type {s.get('type') if isinstance(s, dict) else s!r} is not supported (custom needs code); allowed: {sorted(EC_TYPES)}")
+    if _d > 40:
+        raise ValueError("echarts option is nested too deeply")
+    if isinstance(opt, str):
+        if _key in EC_SYM and re.match(r"\s*image://", opt, re.I):
+            raise ValueError(f"echarts option: {_key}={opt[:30]!r} would load a remote image; use a built-in symbol or path://")
+        if _key == "formatter" and (re.search(r"function\s*\(|=>", opt) or len(opt) > 500):
+            raise ValueError("echarts option: formatter must be a short template string like '{b}: {c}', not a function")
+    elif isinstance(opt, (list, tuple)):
+        for v in opt:
+            check_option(v, _key, _d + 1)
+    elif isinstance(opt, dict):
+        for k, v in opt.items():
+            if k in EC_BAD_KEYS:
+                raise ValueError(f"echarts option: field {k!r} is not allowed (no custom drawing, remote images or file-writing UI)")
+            check_option(v, k, _d + 1)
+    return opt
 
 
 def _write(n: int, ext: str, data: bytes) -> str:
@@ -180,6 +235,8 @@ def detect(obj) -> str:
     if isinstance(obj, (bytes, bytearray)):
         return "image"
     if isinstance(obj, dict):
+        if "series" in obj and isinstance(obj["series"], (list, dict)):
+            return "echarts"
         if "data" in obj and isinstance(obj["data"], (list, tuple)):
             return "plot"
         if obj and all(_is_scalar(v) or (isinstance(v, dict) and "value" in v) for v in obj.values()):
@@ -246,6 +303,19 @@ def show(obj, title=None, tab=None, id=None, kind=None, **opts):
             it.setdefault("opts", {})["lod"] = {str(i): {"n": len(x), "time": tm} for i, (x, y, tm) in full.items()}
         it["file"] = _write(n, "json", json.dumps(spec, ensure_ascii=False, allow_nan=False).encode("utf-8"))
         return _emit(it)
+    if kind == "echarts":
+        opt = check_option(_ec(obj))
+        data = json.dumps(opt, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+        if len(data) > EC_MAX_BYTES:
+            raise ValueError(f"echarts option is {len(data) // 10**6} MB (limit {EC_MAX_BYTES // 10**6} MB); aggregate or sample first")
+        if standalone:
+            return print(f"[echarts: {title or 'untitled'}, {len(opt['series']) if isinstance(opt['series'], list) else 1} series]")
+        it = _item(kind, title, tab, id, opts, file="")
+        n = it["n"]
+        if src is not None:
+            _write(n, "src.parquet", _parquet(src))
+        it["file"] = _write(n, "json", data)
+        return _emit(it)
     if kind == "image":
         data = Path(obj).read_bytes() if isinstance(obj, (str, os.PathLike)) else bytes(obj)
         ext = next((e for sig, e in _IMG.items() if data[:4].startswith(sig) or data.lstrip()[:4] == sig), "png")
@@ -294,3 +364,4 @@ def metrics(d, title=None, tab=None, id=None, **o): return show(d, title, tab, i
 def text(s, title=None, tab=None, id=None, **o): return show(s, title, tab, id, "text", **o)
 def html(s, title=None, tab=None, id=None, **o): return show(s, title, tab, id, "html", **o)
 def image(b, title=None, tab=None, id=None, **o): return show(b, title, tab, id, "image", **o)
+def echarts(option, title=None, tab=None, id=None, **o): return show(option, title, tab, id, "echarts", **o)
