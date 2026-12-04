@@ -25,6 +25,7 @@ export const ICONS = {
   chart: '<path d="M2.5 13.5h11M4.5 11V8M8 11V4.5M11.5 11V6.5"/>',
   sigma: '<path d="M12.5 3h-9l5 5-5 5h9"/>',
   plus: '<path d="M8 3v10M3 8h10"/>',
+  undo: '<path d="M6.5 3.5 3 7l3.5 3.5M3.5 7H10a3.5 3.5 0 0 1 0 7H7"/>',
   star: '<path d="m8 2 1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.2l-3.7 2.1.8-4.1L2 6.3l4.2-.5z"/>',
 };
 export const ic = (n, cls = '') => h('span', { className: 'ic ' + cls, innerHTML: `<svg viewBox="0 0 16 16" aria-hidden="true">${ICONS[n]}</svg>` });

@@ -2,6 +2,7 @@
 // deps = { token, C (token reader), ic (icon), menu, toast, runsel?, colsBtn? }. Nothing here hard-codes a colour; all text via textContent.
 import { resolve, MAP } from '/static/tokens.js';
 import { echartsRenderer } from '/static/echarts.js';
+import { chartDialog, toItem } from '/static/chartdlg.js';
 const h = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const OPS = { contains: 'contains', '=': '=', '!=': '!=', '>': '>', '>=': '>=', '<': '<', '<=': '<=', between: 'between', isnull: 'is null' };
 const TONE = { gain: 'var(--gain)', loss: 'var(--loss)', accent: 'var(--accent)', amber: 'var(--amber)', violet: 'var(--violet)' };
@@ -140,6 +141,8 @@ export function mount(container, deps) {
     table(it, body, card) { return table(it, body, card); },
   };
   R.echarts = echartsRenderer({ h, ic, C, palette, J, save, slug, toast, copyText }); // kind "echarts": frontend/echarts.js (lazy-loads the vendored ECharts on the first card)
+  // chart dialog (chartdlg.js): its live preview reuses the card renderers on a detached card, so preview == what the card will show
+  const cdenv = { h, ic, J, toast, render: (host, it) => { try { return R[it.kind](it, host, { it, base: `/api/run/${viewRun}`, body: host, key: 'preview', openMenu() {} }) || {}; } catch (e) { host.append(h('p', { className: 'rerr', textContent: e.message })); return {}; } } };
 
   // ---- table: virtual grid, every page/sort/filter is a server request (polars scan_parquet) ----
   function table(it, body, card) {
@@ -150,7 +153,7 @@ export function mount(container, deps) {
     const search = h('input', { type: 'search', placeholder: 'Search all columns', ariaLabel: 'Search table', className: 'tsearch', spellcheck: false });
     const bcols = h('button', { className: 'ib', ariaLabel: 'Show or hide columns', title: 'Columns' }, ic('cols')), bcsv = h('button', { className: 'ib', ariaLabel: 'Export CSV', title: 'Export CSV (filter and sort applied)' }, ic('download'));
     const bfz = h('button', { className: 'ib', ariaLabel: 'Freeze first column', title: 'Freeze first column', ariaPressed: String(T.frz) }, ic('pin'));
-    const bplot = h('button', { className: 'ib', ariaLabel: 'Plot from table', title: 'Plot (histogram, line, scatter, box) of the current view' }, ic('chart')), bsum = h('button', { className: 'ib', ariaLabel: 'Summary (group by)', title: 'Summary: group by + aggregates' }, ic('sigma'));
+    const bplot = h('button', { className: 'ib', ariaLabel: 'Plot from table', title: 'Plot: pick a chart type, columns and options (current filter + sort)' }, ic('chart')), bsum = h('button', { className: 'ib', ariaLabel: 'Summary (group by)', title: 'Summary: group by + aggregates' }, ic('sigma'));
     bar.append(search, info, bplot, bsum, bfz, bcols, bcsv); bfz.onclick = () => { T.frz = !T.frz; bfz.ariaPressed = String(T.frz); head(); draw(); };
     const sc = h('div', { className: 'tscroll', tabIndex: 0, role: 'grid', ariaLabel: it.title || 'Table' }), hd = h('div', { className: 'thead', role: 'row' }), sizer = h('div', { className: 'tsizer' }), rows = h('div', { className: 'trows' });
     sizer.append(rows); sc.append(hd, sizer); body.append(bar, sc);
@@ -254,17 +257,10 @@ export function mount(container, deps) {
       p.onkeydown = (e) => { if (e.key === 'Escape') done(); }; body.append(p); p.style.left = '8px'; p.querySelector('select,input')?.focus();
     };
     const sel = (label, cols, none) => { const s = h('select', { ariaLabel: label }); if (none) s.append(h('option', { value: '', textContent: none })); cols.forEach((c) => s.append(h('option', { value: c.name, textContent: c.name }))); return s; };
-    const row = (label, el) => h('label', { className: 'trow' }, h('small', { textContent: label }), el);
     const local = (o) => add({ ...o, id: `local:${++localN}`, n: o.n ?? -1e6 - localN, tab: it.tab, opts: { local: true, ...o.opts } });
-    bplot.onclick = () => {
-      const num = T.cols.filter((c) => isNum(c.dtype)), type = h('select', { ariaLabel: 'Chart type' }, ...[['histogram', 'Histogram'], ['line', 'Line: value vs row / x'], ['scatter', 'Scatter x vs y'], ['box', 'Box by category']].map(([v, t]) => h('option', { value: v, textContent: t })));
-      const x = sel('x column', num), xl = sel('x column (optional)', T.cols.filter((c) => isNum(c.dtype) || isTime(c.dtype)), 'row index'), y = sel('y column', num), by = sel('category column', T.cols), bins = h('input', { type: 'number', value: 30, min: 5, max: 200, ariaLabel: 'Bins' });
-      const fields = { histogram: [row('Column', x), row('Bins', bins)], line: [row('Value', y), row('x', xl)], scatter: [row('x', x), row('y', y)], box: [row('Value', y), row('Category', by)] }, slot = h('div', { className: 'tgrid' });
-      const fill = () => slot.replaceChildren(...fields[type.value]); type.onchange = fill; fill();
-      panel('Plot from table', [row('Type', type), slot], async () => {
-        const t = type.value, req = { type: t, x: t === 'line' ? xl.value || null : x.value, y: y.value, by: by.value, bins: +bins.value };
-        const sp = await J(`${url}/chart?req=${encodeURIComponent(JSON.stringify(req))}&${qs()}`); local(sp.kind === 'echarts' ? { kind: 'echarts', title: sp.option?.title?.text || 'Chart', option: sp.option, opts: { height: 360, sampled: sp.sampled } } : { kind: 'plot', title: sp.layout?.title?.text || 'Plot', spec: sp, opts: { height: 320 } });
-      });
+    bplot.onclick = () => { // chart dialog over the CURRENT filter + sort view; the result is a local card that remembers its source, so it can be edited again
+      const src = { url, qs: qs() };
+      chartDialog(cdenv, { title: 'Plot from table', ok: 'Add as card', url, qs, cols: T.cols, onApply: (res, req) => local({ ...toItem(res, { height: 360, chart: req, src }) }) });
     };
     bsum.onclick = () => {
       const gb = new Set(), chips = h('div', { className: 'tchips' }), aggs = h('div', { className: 'tgrid' });
@@ -302,7 +298,7 @@ export function mount(container, deps) {
   const tabOf = (it) => it.tab || 'Main', pkey = (it) => `${runPath}|${it.id ?? it.title ?? it.kind + it.n}`;
   const pref = (c, k, v) => { prefs[c.key] = { ...prefs[c.key], [k]: v }; savePrefs(); };
   function card(it) {
-    const body = h('div', { className: 'cb' }), c = { it, base: `/api/run/${viewRun}`, body, key: pkey(it) }, pf = prefs[c.key] || {};
+    const body = h('div', { className: 'cb' }), c = { it, base: `/api/run/${viewRun}`, body, key: it._key || pkey(it) }, pf = prefs[c.key] || {};
     c.label = pf.title || it.title || '';
     const ib = (icon, label, extra) => h('button', { className: 'ib', ariaLabel: label, title: label, ...extra }, ic(icon));
     const pin = ib('pin', 'Pin card (shown on every tab)', { ariaPressed: 'false' }), exp = ib('expand', 'Fullscreen card', { ariaPressed: 'false' }), col = ib('collapse', 'Collapse', { ariaExpanded: 'true' }), mn = ib('dots', 'Card menu');
@@ -326,13 +322,20 @@ export function mount(container, deps) {
     ttl.ondblclick = rename;
     ttl.onkeydown = (e) => { if (e.key === 'F2') { e.preventDefault(); rename(); } else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); place(c, cards.indexOf(c) + (e.key === 'ArrowUp' ? -1 : 1)); ttl.focus(); } };
     head.ondragstart = (e) => { if (e.target.closest('button,input')) return e.preventDefault(); drag = c; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ''); }; head.ondragend = () => { drag = null; };
+    const src = !['plot', 'echarts'].includes(it.kind) || !it.opts?.chart ? null : it.opts.src || (it.n >= 0 && !it.opts.local ? { url: `${c.base}/item/${it.n}`, qs: '' } : null); // Edit chart: script plot made by qb.chart(editable=True) (src.parquet) or a local chart card
+    if (src) c.edit = () => chartDialog(cdenv, { title: 'Edit chart', ok: 'Apply', url: src.url, qs: src.qs ? () => src.qs : null, init: it.opts.chart, onApply: (res, req) => { replace(c, { ...toItem(res, { height: it.opts.height, span: it.opts.span, chart: req, src }), id: it.id, n: it.n, tab: it.tab, _key: c.key }, it); toast('Chart updated. Card menu: Undo chart edit', 'ok'); } });
+    c.undo = () => c.prev && replace(c, c.prev, null);
     c.api = {};
     try { c.api = R[it.kind]?.(it, body, c) || {}; } catch (e) { body.append(h('p', { className: 'rerr', textContent: `Cannot render ${it.kind}: ${e.message}` })); }
-    head.append(...(c.api.tools || []), pin, col, exp, mn);
-    const items = () => [['pencil', 'Rename card', 'F2', rename], ...(c.api.menu || []), ...(it.opts?.local ? [['trash', 'Remove card', '', () => drop(c)]] : []), null, ['copy', 'Copy item JSON', '', () => copyText(JSON.stringify(it, null, 2))]];
+    head.append(...(c.edit ? [ib('pencil', 'Edit chart', { onclick: c.edit })] : []), ...(c.api.tools || []), pin, col, exp, mn);
+    const items = () => [['pencil', 'Rename card', 'F2', rename], ...(c.edit ? [['pencil', 'Edit chart', '', c.edit]] : []), ...(c.prev ? [['undo', 'Undo chart edit', '', c.undo]] : []), ...(c.api.menu || []), ...(it.opts?.local ? [['trash', 'Remove card', '', () => drop(c)]] : []), null, ['copy', 'Copy item JSON', '', () => copyText(JSON.stringify(it, null, 2))]];
     c.openMenu = (x, y) => menu(x, y, items());
     mn.onclick = () => { const r = mn.getBoundingClientRect(); c.openMenu(r.right - 190, r.bottom + 2); };
     return c;
+  }
+  function replace(c, nit, prev) { // Edit chart / undo: rebuild the card in place (same slot, tab, pin, title and height prefs); `prev` = the single item Undo returns to
+    const i = cards.indexOf(c); if (i < 0) return; const nc = card(nit); nc.prev = prev; c.api.destroy?.(); c.el.replaceWith(nc.el); if (c.el.classList.contains('collapsed')) nc.el.classList.add('collapsed');
+    cards[i] = nc; render(); nc.el.querySelector('.ct')?.focus(); live.textContent = `${nc.label || nc.it.kind}: ${prev ? 'chart updated' : 'chart edit undone'}`;
   }
   function drop(c) { c.api.destroy?.(); cards = cards.filter((x) => x !== c); c.el.remove(); render(); }
   function place(c, i) { const at = Math.min(Math.max(i, 0), cards.length - 1); cards.splice(cards.indexOf(c), 1); cards.splice(at, 0, c); stack.replaceChildren(...cards.map((x) => x.el)); }

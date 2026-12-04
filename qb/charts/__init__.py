@@ -300,6 +300,46 @@ def bind(c, data, kw):
     return df, roles, opts
 
 
+
+class _Rec(dict):
+    """opts dict that remembers which keys a builder read."""
+    seen: set
+
+    def __init__(s, d):
+        super().__init__(d)
+        s.seen = set()
+
+    def get(s, k, d=None):
+        s.seen.add(k)
+        return super().get(k, d)
+
+    def __getitem__(s, k):
+        s.seen.add(k)
+        return super().__getitem__(k)
+
+    def __contains__(s, k):
+        s.seen.add(k)
+        return super().__contains__(k)
+
+
+_USES: dict = {}
+
+
+def uses(name):
+    """Options (own + COMMON) a builder actually reads, found by running its sample() with a recording opts dict (cached); the chart dialog shows only these."""
+    if name not in _USES:
+        c, rec = CHARTS[name], None
+        try:
+            df, kw = c.sample()
+            df, roles, opts = bind(c, df, kw)
+            rec = _Rec(opts)
+            c.fn(df, roles, rec)
+        except Exception:  # a sample that cannot run just falls back to the declared options
+            pass
+        _USES[name] = sorted((rec.seen if rec is not None else set()) & (COMMON | set(c.opts)) | set(c.opts))
+    return _USES[name]
+
+
 def _build(c, df, roles, opts, title):
     sp = c.fn(df, roles, opts)
     lay = sp if c.lib == "echarts" else sp.setdefault("layout", {})  # an ECharts option carries its title at the top level

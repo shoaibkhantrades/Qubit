@@ -381,7 +381,7 @@ def catalog() -> list:
     from qb import charts as qc
     ready = [(c.name, c.family, c.lib, c.tier, "ready", c.rolespec, c.opts, c.desc) for c in qc.CHARTS.values()]
     planned = [(n, f, lib, t, "planned", r, (), d) for n, f, t, lib, r, d in qc._planned()]
-    return [{"type": n, "family": f, "lib": lib, "tier": t, "status": st, "desc": d, "opts": sorted(set(o) | qc.COMMON if st == "ready" else ()),
+    return [{"type": n, "family": f, "lib": lib, "tier": t, "status": st, "desc": d, "opts": sorted(set(o) | qc.COMMON if st == "ready" else ()), "uses": qc.uses(n) if st == "ready" else [],
              "roles": [{"name": k, "dtypes": list(v[0]), "optional": v[1], "multi": v[2]} for k, v in qc.parse_roles(r).items()]} for n, f, lib, t, st, r, o, d in ready + planned]
 
 

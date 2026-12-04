@@ -82,7 +82,7 @@ $('#full').onclick = () => {
   const f = $('#results').classList.toggle('full'), b = $('#full');
   b.replaceChildren(ic(f ? 'shrink' : 'expand')); b.title = f ? 'Exit fullscreen (Esc)' : 'Fullscreen (Esc to exit)'; b.setAttribute('aria-pressed', f);
 };
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#results').classList.contains('full') && !dlg.open && ctx.hidden) $('#full').click(); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#results').classList.contains('full') && !document.querySelector('dialog[open]') && ctx.hidden) $('#full').click(); });
 
 // ---- console (xterm.js, read-only); colours come from the --a0..--a15 tokens ----
 const MONO = C('mono');
@@ -141,7 +141,7 @@ editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveActive(
 editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => runCurrent());
 editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Period, () => stopRun());
 addEventListener('keydown', (e) => { // global shortcuts: capture phase, so Monaco (focused editor) can never swallow them; Alt-based ones avoid browser-reserved Ctrl+N/W
-  if (dlg.open || e.isComposing) return;
+  if (document.querySelector('dialog[open]') || e.isComposing) return; // any modal (confirm dialog, chart dialog)
   const mod = e.ctrlKey || e.metaKey, alt = e.altKey && !mod, k = e.key.toLowerCase();
   const is = (code, ch) => e.code === code || k === ch; // e.code is layout-independent; e.key fallback covers odd layouts
   const act = mod && k === 's' ? saveActive : mod && e.key === 'Enter' ? runCurrent : mod && e.key === '.' ? stopRun
