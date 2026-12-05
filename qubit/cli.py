@@ -121,8 +121,9 @@ def cmd_data(a) -> int:
 def cmd_sweep_bench(a) -> int:
     """Engine speed on this machine: built-in SMA-cross kernel, synthetic (or stored, --symbol) bars, nothing is stored."""
     import os
-    os.environ.setdefault("NUMBA_NUM_THREADS", str(max(1, (os.cpu_count() or 2) - 1)))
-    os.environ.setdefault("NUMBA_CACHE_DIR", str(ROOT / ".qubit" / "numba"))
+    if "numba" not in sys.modules:  # numba reads these once at import; changing them afterwards (tests, notebooks) raises
+        os.environ.setdefault("NUMBA_NUM_THREADS", str(max(1, (os.cpu_count() or 2) - 1)))
+        os.environ.setdefault("NUMBA_CACHE_DIR", str(ROOT / ".qubit" / "numba"))
     import numpy as np
     import qb
     from qb.verify import _SMA, synthetic

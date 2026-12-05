@@ -239,7 +239,8 @@ def test_guards_and_bench(store):
     assert s.meta["variants"] == 25 and s.meta["n"] == 25
 
 
-def test_cli_sweep_bench(capsys):
+def test_cli_sweep_bench(capsys, monkeypatch):
+    monkeypatch.setenv("NUMBA_NUM_THREADS", __import__("os").environ.get("NUMBA_NUM_THREADS", str(__import__("os").cpu_count() or 1)))  # restored afterwards: never leak env into later numba tests
     from qubit.cli import main
     with pytest.raises(SystemExit) as e:
         main(["sweep-bench", "--variants", "200", "--bars", "600"])
