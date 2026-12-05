@@ -41,6 +41,7 @@ def test_diag_mapping():
     assert (d["line"], d["col"], d["end_line"], d["end_col"]) == (1, 8, 1, 10)
     assert d["sev"] == "warning" and d["unused"] and d["fix"]["safe"] and d["fix"]["edits"][0] == {"line": 1, "col": 1, "end_line": 2, "end_col": 1, "text": ""}
     assert lang._diag({**raw, "code": "F821", "fix": None})["sev"] == "error"
+    assert lang._diag({**raw, "code": "invalid-syntax", "fix": None})["sev"] == "error"  # ruff 0.14 names parse errors like this
     assert lang._diag({**raw, "code": None, "fix": None})["code"] == "E999" and lang._diag({**raw, "code": None, "fix": None})["sev"] == "error"
     assert lang._diag({**raw, "code": "W605", "fix": None})["sev"] == "info" and lang._diag({**raw, "code": "B006", "fix": None})["sev"] == "warning"
     assert lang._diag({**raw, "fix": {**raw["fix"], "applicability": "unsafe"}})["fix"]["safe"] is False
@@ -117,8 +118,8 @@ def test_qb_type_checking_block_matches_lazy_table():
             if n.module is None:
                 assert (ROOT / "qb" / f"{a.name}.py").is_file() or (ROOT / "qb" / a.name / "__init__.py").is_file(), a.name
             else:
-                f = ROOT / "qb" / f"{n.module}.py"
-                f = f if f.is_file() else ROOT / "qb" / n.module / "__init__.py"
+                f = ROOT / "qb" / n.module / "__init__.py"  # a package wins over a same-named module (qb/charts/ shadows the stale qb/charts.py)
+                f = f if f.is_file() else ROOT / "qb" / f"{n.module}.py"
                 assert a.name in _defined(f), (n.module, a.name)
 
 

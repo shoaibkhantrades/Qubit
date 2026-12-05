@@ -1,5 +1,5 @@
 """Editor language tools: Ruff diagnostics/format (subprocess) + Jedi completion/hover/signature/definition. Pure functions, no FastAPI (server.py wires them)."""
-import json, os, queue, subprocess, sys, threading
+import json, os, queue, re, subprocess, sys, threading
 from concurrent.futures import Future, TimeoutError as FutTimeout
 from pathlib import Path
 
@@ -38,8 +38,9 @@ def _ruff(args: list, code: str, name: str) -> subprocess.CompletedProcess:
 
 def _diag(d: dict) -> dict:
     code, a, b, fix = d.get("code"), d["location"], d["end_location"], d.get("fix")
+    syntax = code is None or not re.fullmatch(r"[A-Z]+[0-9]+", code)  # ruff reports parse errors without a rule code ("invalid-syntax" in 0.14, null before)
     return {"code": code or "E999", "message": d["message"], "line": a["row"], "col": a["column"], "end_line": b["row"], "end_col": b["column"],  # 1-based, end exclusive (= Monaco)
-            "sev": "error" if code is None or code.startswith(ERR) else "info" if code.startswith(("W", "E")) else "warning", "unused": code in UNUSED, "url": d.get("url"),
+            "sev": "error" if syntax or code.startswith(ERR) else "info" if code.startswith(("W", "E")) else "warning", "unused": code in UNUSED, "url": d.get("url"),
             "fix": fix and {"safe": fix.get("applicability") == "safe", "message": fix.get("message") or "Apply fix",
                             "edits": [{"line": e["location"]["row"], "col": e["location"]["column"], "end_line": e["end_location"]["row"], "end_col": e["end_location"]["column"], "text": e["content"]} for e in fix["edits"]]}}
 
