@@ -198,6 +198,12 @@ def _iso(ms):
     return datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M")
 
 
+def _finite(frame):
+    """inf (profit factor without a losing trade) and NaN -> null in the metric columns: the Output viewer's JSON cannot carry them."""
+    import polars as pl
+    return frame.with_columns([pl.when(pl.col(m).is_finite()).then(pl.col(m)).otherwise(None).alias(m) for m in METRICS])
+
+
 # ---------------- the driver ----------------
 
 def sweep(strat, data, grid=None, space=None, n=None, where=None, risk=None, cost=None, delay=1, sizing="compound", leverage=1.0, name=None, returns="auto", metric="sharpe",
@@ -308,7 +314,8 @@ def sweep(strat, data, grid=None, space=None, n=None, where=None, risk=None, cos
     ndone, t_run, v0 = sum(min(cs, nv - ci * cs) for ci in done), time.perf_counter(), sum(min(cs, nv - ci * cs) for ci in done)
 
     def best_str():
-        return ", ".join(f"{k}={P[best[1], j]:g}" for j, k in enumerate(names)) if best[1] >= 0 else "-"
+        t = ", ".join(f"{k}={P[best[1], j]:g}" for j, k in enumerate(names)) if best[1] >= 0 else "-"
+        return t if len(t) <= 48 else t[:47] + "..."
 
     def progress(stage, final=False):
         el = time.perf_counter() - t_run
@@ -363,7 +370,7 @@ def sweep(strat, data, grid=None, space=None, n=None, where=None, risk=None, cos
         tab[nm] = col.astype(np.int64) if np.all(col == np.round(col)) and np.abs(col).max() < 2 ** 53 else col
     tab.update({m: np.asarray(M[:, i]) for i, m in enumerate(METRICS)})
     tab["row"], tab["stored"] = rows, rows >= 0
-    V = pl.DataFrame(tab).with_columns(pl.col(list(METRICS)).fill_nan(None))
+    V = _finite(pl.DataFrame(tab))
     _atomic(path / "variants.parquet", lambda t: V.write_parquet(t))
     if R is None:  # returns="none": an empty (0, days) file keeps the store layout complete
         np.save(path / "returns.npy", np.zeros((0, nd), np.float32))
@@ -399,7 +406,7 @@ class SweepResult(Result):
     @cached_property
     def table(self):
         import polars as pl
-        return pl.scan_parquet(self.path / "variants.parquet")
+        return _finite(pl.scan_parquet(self.path / "variants.parquet"))  # also cleans stores written before inf became null
 
     @property
     def params(self) -> list:

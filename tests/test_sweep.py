@@ -104,7 +104,7 @@ def test_replay_equals_table_row_and_daily_perf(done):
         row = done.top(rank + 1).row(rank, named=True)
         r = done.replay_fn(row["id"])
         for k in engine.METRICS:
-            assert r["metrics"][k] == pytest.approx(row[k], nan_ok=True, rel=1e-9), k
+            assert row[k] is None and not np.isfinite(r["metrics"][k]) or r["metrics"][k] == pytest.approx(row[k], nan_ok=True, rel=1e-9), k  # inf / NaN are null in the table
         assert np.allclose(r["daily"], np.load(done.path / "returns.npy", mmap_mode="r")[row["row"]], atol=1e-6)  # stored float32 daily returns
     bt = done.replay(0)
     row = done.best()
@@ -259,3 +259,20 @@ def test_chunk_equals_python_mode_simulate():
     for i in range(4):
         r = engine.simulate(sma_x.py_func if jit.HAVE else sma_x, 2, arr, P[i], R[i], bps=5.0)
         assert np.allclose(M[i], [r["metrics"][k] for k in engine.METRICS], equal_nan=True, rtol=1e-9) and np.allclose(D[i], r["daily"], atol=1e-6)
+
+
+@jit.njit
+def long_always(o, h, l, c, v, ts, a):
+    return np.ones(len(c))
+
+
+def test_no_inf_in_store_or_table(store):
+    """A winning-only variant has profit_factor inf in the engine; the table/parquet hold null (the Output viewer's JSON cannot carry inf)."""
+    n = 400
+    c = 100 * 1.001 ** np.arange(n)
+    df = pl.DataFrame({"ts": make(n, 1)["ts"], "open": c, "high": c * 1.0005, "low": c * 0.9995, "close": c, "volume": np.ones(n)})
+    s = qb.sweep(long_always, df, {"a": [1, 2]})
+    for t in (pl.read_parquet(s.path / "variants.parquet"), s.table.collect()):
+        assert not any(t[m].is_infinite().any() or t[m].is_nan().any() for m in engine.METRICS) and t["profit_factor"].null_count() == 2
+    import json as j
+    j.dumps(s.table.collect().to_dicts(), allow_nan=False)  # what the viewer's REST rows must survive
