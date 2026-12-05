@@ -141,6 +141,22 @@ try:
                 assert m["code"] == 0, m
                 break
         assert {"Overview", "Stability", "Calendar"} <= tabs and {"study_crosstab.matrix", "edge", "rule:perf.equity"} <= ids, (tabs, ids)
+    call("PUT", "/api/file", {"path": "_smoke_sweep.py", "content": "import numpy as np, qb\nfrom qb.verify import synthetic\n\n@qb.kernel\ndef k(o, h, l, c, v, ts, n):\n    m = qb.nb.sma(c, n)\n    return np.where(c > m, 1.0, 0.0)\n\nsw = qb.sweep(k, synthetic(1500, seed=2), grid={'n': range(5, 45)}, name='smoke')\nsw.show()\n"})
+    try:  # Phase 6c: qb.sweep inside a run (numba compile + live card + sweep views in tabs)
+        with connect(f"ws://{base[len('http://'):]}/ws?token={token}") as ws:
+            ws.send(json.dumps({"type": "run", "path": "_smoke_sweep.py"}))
+            tabs, ids = set(), set()
+            while True:
+                m = json.loads(ws.recv(timeout=180))
+                if m["type"] == "result":
+                    tabs.add(m["item"].get("tab"))
+                    ids.add(m["item"].get("id"))
+                if m["type"] == "exit":
+                    assert m["code"] == 0, m
+                    break
+        assert {"sweep.overview", "sweep.importance"} <= ids and {"Overview", "Top"} <= tabs, (tabs, ids)
+    finally:
+        call("DELETE", "/api/file?path=_smoke_sweep.py")
     assert get("/static/results.js").status == 200
     print("smoke OK")
 finally:

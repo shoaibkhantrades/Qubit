@@ -32,6 +32,8 @@ class Runner:
         env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1",
                "FORCE_COLOR": "1", "QB_RUN_DIR": str(run_dir), "QB_DATA_DIR": str(DATA),
                "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")]))}
+        env.setdefault("NUMBA_CACHE_DIR", str(ROOT / ".qubit" / "numba"))  # compiled kernels survive between runs
+        env.setdefault("NUMBA_NUM_THREADS", str(max(1, (os.cpu_count() or 2) - 1)))  # leave one core for the UI / server
         kw = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if WIN
               else {"start_new_session": True})  # own process group => killable as a tree
         self.stopped, t0 = False, time.monotonic()

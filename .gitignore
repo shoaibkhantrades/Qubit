@@ -11,3 +11,4 @@ workspace/*
 !workspace/.gitkeep
 !workspace/examples/
 /data/
+/sweeps/

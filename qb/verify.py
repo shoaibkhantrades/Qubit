@@ -480,6 +480,8 @@ def _from_obj(sw):
     import polars as pl
     if isinstance(sw, Pack):
         return sw
+    if hasattr(sw, "__qb_pack__"):  # qb.sweep results build their own Pack (store + bar arrays + replay): a JSON meta cannot carry the arrays
+        return sw.__qb_pack__()
     d = sw if isinstance(sw, dict) else (dict(sw.data) if isinstance(getattr(sw, "data", None), dict) and ("returns" in sw.data or "variants" in sw.data) else {})
     folder = sw if isinstance(sw, (str, os.PathLike)) else next((getattr(sw, a) for a in ("path", "dir", "folder") if isinstance(getattr(sw, a, None), (str, os.PathLike))), None)
     meta = {}

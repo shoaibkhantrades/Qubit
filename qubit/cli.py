@@ -1,4 +1,4 @@
-"""qubit CLI: start | doctor | update | version | assets | data (thin wrapper over qb.data)."""
+"""qubit CLI: start | doctor | update | version | assets | data (thin wrapper over qb.data) | sweep-bench."""
 import argparse, importlib.metadata as md, json, shutil, socket, subprocess, sys, tempfile
 
 from . import CONFIG, ROOT, VENDOR, WORKSPACE, __version__, assets
@@ -118,6 +118,24 @@ def cmd_data(a) -> int:
     return 0
 
 
+def cmd_sweep_bench(a) -> int:
+    """Engine speed on this machine: built-in SMA-cross kernel, synthetic (or stored, --symbol) bars, nothing is stored."""
+    import os
+    os.environ.setdefault("NUMBA_NUM_THREADS", str(max(1, (os.cpu_count() or 2) - 1)))
+    os.environ.setdefault("NUMBA_CACHE_DIR", str(ROOT / ".qubit" / "numba"))
+    import numpy as np
+    import qb
+    from qb.verify import _SMA, synthetic
+    try:
+        df = qb.load(a.symbol, a.tf) if a.symbol else synthetic(a.bars)
+        k = max(1, a.variants // 100)
+        qb.sweep(_SMA, df, {"fast": np.arange(2, 102), "slow": np.arange(20, 20 + k)}, bench=True)
+    except (ValueError, TypeError, OSError) as e:
+        print(f"ERROR: {e}")
+        return 1
+    return 0
+
+
 def cmd_version(_=None) -> int:
     print(f"qubit {__version__}")
     return 0
@@ -135,6 +153,11 @@ def main(argv=None) -> None:
     for n, h in (("doctor", "check the installation"), ("update", "git pull + uv sync + assets"),
                  ("assets", "download/verify frontend libraries"), ("version", "print version")):
         sub.add_parser(n, help=h)
+    sb = sub.add_parser("sweep-bench", help="variants/s of the sweep engine on this machine (nothing is stored)")
+    sb.add_argument("--variants", type=int, default=20_000)
+    sb.add_argument("--bars", type=int, default=17_520, help="synthetic bars (default 2 years of 1h)")
+    sb.add_argument("--symbol", default=None, help="use stored klines instead of synthetic bars")
+    sb.add_argument("--tf", default="1h")
     ds = sub.add_parser("data", help="crypto data layer (Binance Vision -> Parquet)").add_subparsers(dest="dcmd", required=True)
     ds.add_parser("doctor", help="test connectivity to data.binance.vision")
     for n, h in (("pull", "download + store"), ("update", "fetch new months/days of stored data"), ("rm", "delete stored data")):
@@ -158,4 +181,4 @@ def main(argv=None) -> None:
     q.add_argument("--refresh", action="store_true")
     a = ap.parse_args(argv)
     sys.exit({"start": cmd_start, "doctor": cmd_doctor, "update": cmd_update, "assets": cmd_assets, "data": cmd_data,
-              "version": cmd_version}[a.cmd or "start"](a))
+              "version": cmd_version, "sweep-bench": cmd_sweep_bench}[a.cmd or "start"](a))

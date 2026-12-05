@@ -7,7 +7,8 @@ from .show import clear, echarts, html, image, metrics, plot, progress, show, ta
 
 
 _RESEARCH = {"perf": ("perf", None), "backtest": ("backtest", None), "charts": ("charts", None), "chart": ("charts", "draw"), "trades": ("trades", None), "ta": ("ta", None), "stats": ("stats", None), "study": ("study", None), "across": ("study", "across"),
-             "view": ("result", "view"), "verify": ("verify", None),
+             "view": ("result", "view"), "verify": ("verify", None), "sweep": ("sweep", None), "sweeps": ("sweep", "sweeps"), "sweep_load": ("sweep", "sweep_load"),
+             "kernel": ("jit", "njit"), "nb": ("nb", None), "engine": ("engine", None),
              "Result": ("result", "Result"), "Perf": ("perf", "Perf"), "Backtest": ("backtest", "Backtest")}
 
 

@@ -1,0 +1,260 @@
+"""qb.sweep: sampler, store layout, resume, sweep id, returns policy, replay == table row, qb.verify wiring, views, CLI. Runs in whatever mode is active
+(QB_NOJIT=1 = pure Python; numba when installed: sweeps then compile for a few seconds each)."""
+import json
+
+import numpy as np
+import pytest
+from bars import make
+
+pl = pytest.importorskip("polars")
+import qb  # noqa: E402
+from qb import engine, jit, nb, sweep as sw_mod  # noqa: E402
+from qb.sweep import _dim, _plan  # noqa: E402
+
+DF = make(1500, 3, step_ms=6 * 3_600_000)  # 375 days
+GRID = {"fast": range(2, 8), "slow": range(10, 30, 4)}
+
+
+@jit.njit
+def sma_x(o, h, l, c, v, ts, fast, slow):
+    f, s = nb.sma(c, fast), nb.sma(c, slow)
+    out = np.zeros(len(c))
+    for i in range(len(c)):
+        if f[i] == f[i] and s[i] == s[i]:
+            out[i] = 1.0 if f[i] > s[i] else -1.0
+    return out
+
+
+@pytest.fixture(autouse=True)
+def store(tmp_path, monkeypatch):
+    monkeypatch.setenv("QB_SWEEP_DIR", str(tmp_path / "sweeps"))
+    monkeypatch.setenv("QB_SWEEP_CHUNK", "10")
+    return tmp_path / "sweeps"
+
+
+@pytest.fixture(scope="module")
+def done(tmp_path_factory):
+    mp = pytest.MonkeyPatch()
+    mp.setenv("QB_SWEEP_DIR", str(tmp_path_factory.mktemp("sw")))
+    mp.setenv("QB_SWEEP_CHUNK", "10")
+    yield qb.sweep(sma_x, DF, GRID, risk={"sl_pct": [None, 0.03]}, name="base")
+    mp.undo()
+
+
+# ---------------- sampler ----------------
+
+def test_grid_count_order_and_where():
+    d = [_dim("a", range(3)), _dim("b", [10, 20]), _dim("sl_pct", [None, 0.05], True)]
+    P = _plan(d, None, None, 0, 100)
+    assert P.shape == (12, 3) and P[:4].tolist() == [[0, 10, 0], [0, 10, 0.05], [0, 20, 0], [0, 20, 0.05]]  # C order, None -> 0
+    W = _plan(d, None, lambda p: p["a"] < p["b"] / 10, 0, 100)
+    assert (W[:, 0] < W[:, 1] / 10).all() and len(W) == int(((P[:, 0] < P[:, 1] / 10)).sum())
+
+
+def test_where_must_be_boolean_vector_and_never_empty():
+    d = [_dim("a", range(5))]
+    with pytest.raises(ValueError, match="boolean"):
+        _plan(d, None, lambda p: p["a"] * 1.0, 0, 100)
+    with pytest.raises(ValueError, match="no variant"):
+        _plan(d, None, lambda p: p["a"] > 99, 0, 100)
+
+
+def test_max_variants_guard():
+    with pytest.raises(ValueError, match="max_variants"):
+        _plan([_dim("a", range(1000)), _dim("b", range(1000))], None, None, 0, 100_000)
+    with pytest.raises(ValueError, match="max_variants"):
+        _plan([_dim("a", (0, 10, "float"))], 500, None, 0, 100)
+
+
+def test_space_sampling_seeded_unique_in_range():
+    d = [_dim("a", (5, 60, "int")), _dim("b", [0.5, 1.5, 2.5]), _dim("c", (0.1, 3.0, "float"))]
+    P = _plan(d, 400, lambda p: p["a"] % 2 == 0, 7, 10_000)
+    assert len(P) == 400 and (P[:, 0] % 2 == 0).all() and P[:, 0].min() >= 5 and P[:, 0].max() <= 60 and P[:, 2].min() >= 0.1 and P[:, 2].max() <= 3.0
+    assert (P[:, 0] == np.round(P[:, 0])).all() and set(np.unique(P[:, 1])) <= {0.5, 1.5, 2.5}
+    assert np.array_equal(P, _plan(d, 400, lambda p: p["a"] % 2 == 0, 7, 10_000)) and not np.array_equal(P, _plan(d, 400, lambda p: p["a"] % 2 == 0, 8, 10_000))
+    D = [_dim("a", (1, 30, "int")), _dim("b", (1, 30, "int"))]  # discrete: no duplicates, exact n; n >= size = the whole grid
+    Q = _plan(D, 500, None, 1, 10_000)
+    assert len(Q) == 500 and len(np.unique(Q, axis=0)) == 500 and len(_plan(D, 5000, None, 1, 10_000)) == 900
+    big = [_dim("a", (1, 5_000_000, "int")), _dim("b", (1, 5_000_000, "int"))]  # huge discrete space: rejection path, still unique
+    B = _plan(big, 2000, None, 3, 10_000)
+    assert len(B) == 2000 and len(np.unique(B, axis=0)) == 2000
+
+
+# ---------------- store, identity, resume ----------------
+
+def test_store_layout_and_verify_contract(done):
+    p = done.path
+    assert {f.name for f in p.iterdir()} >= {"meta.json", "variants.parquet", "returns.npy", "chunks.json"} and not (p / "meta.json.tmp").exists()
+    V, m = pl.read_parquet(p / "variants.parquet"), json.loads((p / "meta.json").read_text("utf-8"))
+    assert V.height == 6 * 5 * 2 == m["variants"] and V.columns == ["id", "fast", "slow", "sl_pct", *engine.METRICS, "row", "stored"]
+    assert V["id"].to_list() == list(range(V.height)) and V["stored"].all() and V["row"].to_list() == list(range(V.height))
+    R = np.load(p / "returns.npy")
+    assert R.dtype == np.float32 and R.shape == (V.height, m["days"]) and m["day0"] == int(DF["ts"].dt.epoch("ms")[0] // engine.DAY)
+    for k in ("source_hash", "grid", "risk_const", "cost", "data", "engine_version", "seed", "started", "finished", "variants_per_s", "returns_policy", "returns_note"):
+        assert k in m, k
+    assert m["data"]["rows"] == 1500 and m["engine_version"] == engine.VERSION and m["returns_policy"] == "all"
+    from qb.verify import _from_obj
+    pk = _from_obj(done)
+    assert pk.params == ["fast", "slow", "sl_pct"] and pk.R.shape == R.shape and pk.replay is not None and pk.meta["n_trials"] == V.height and np.allclose(pk.R, R)
+    assert np.allclose(pk.table["sharpe"].to_numpy(), V["sharpe"].to_numpy(), equal_nan=True)
+
+
+def test_replay_equals_table_row_and_daily_perf(done):
+    for rank in (0, 5):
+        row = done.top(rank + 1).row(rank, named=True)
+        r = done.replay_fn(row["id"])
+        for k in engine.METRICS:
+            assert r["metrics"][k] == pytest.approx(row[k], nan_ok=True, rel=1e-9), k
+        assert np.allclose(r["daily"], np.load(done.path / "returns.npy", mmap_mode="r")[row["row"]], atol=1e-6)  # stored float32 daily returns
+    bt = done.replay(0)
+    row = done.best()
+    assert isinstance(bt, qb.Backtest) and bt.trades.height == row["n_trades"] and bt.params["engine_metrics"]["sharpe"] == pytest.approx(row["sharpe"])
+    d = pl.DataFrame({"ts": DF["ts"], "ret": bt.returns["ret"]}).group_by(pl.col("ts").dt.truncate("1d"), maintain_order=True).agg(((pl.col("ret") + 1).product() - 1)).sort("ts")
+    assert qb.perf(d).metrics["sharpe"] == pytest.approx(row["sharpe"], rel=1e-9)
+    assert bt.perf.metrics["total_return"] == pytest.approx(row["total_return"], rel=1e-9) and done.replay(id=row["id"]).trades.height == bt.trades.height
+    assert done.replay(0, mult=3.0).params["fee_bps"] == 12.0 and done.replay(0, d=2).params["delay"] == 2
+
+
+def test_sweep_id_stable_and_sensitive(store, tmp_path):
+    a = qb.sweep(sma_x, DF, {"fast": [3, 4], "slow": [12, 16]}).meta["id"]
+    assert qb.sweep(sma_x, DF, {"fast": [3, 4], "slow": [12, 16]}).meta["id"] == a  # same everything: loaded, not re-run
+    assert qb.sweep(sma_x, DF, {"fast": [3, 4], "slow": [12, 18]}).meta["id"] != a  # param
+    assert qb.sweep(sma_x, DF, {"fast": [3, 4], "slow": [12, 16]}, cost={"fee_bps": 9}).meta["id"] != a  # cost
+    assert qb.sweep(sma_x, DF.head(1400), {"fast": [3, 4], "slow": [12, 16]}).meta["id"] != a  # data
+    f = tmp_path / "kmod.py"
+    ids = []
+    for c in (1.0, -1.0):  # same function name, different source
+        f.write_text(f"import numpy as np\nfrom qb import jit\n\n@jit.njit\ndef kk(o, h, l, c, v, ts, a):\n    return np.full(len(c), {c})\n", "utf-8")
+        ns = {}
+        exec(compile(f.read_text(), str(f), "exec"), ns)
+        import linecache
+        linecache.cache.pop(str(f), None)
+        ids.append(qb.sweep(ns["kk"], DF, {"a": [1, 2]}).meta["id"])
+    assert ids[0] != ids[1]
+
+
+def test_resume_after_stop_gives_the_same_table(store, monkeypatch):
+    kw = dict(grid=GRID, risk={"sl_pct": [None, 0.03]})
+    ref = qb.sweep(sma_x, DF, **kw, name="ref")
+    clean = pl.read_parquet(ref.path / "variants.parquet")
+    import shutil
+    shutil.rmtree(ref.path)
+    real, calls = engine.make_chunk, [0]
+
+    def flaky(f, k):
+        run = real(f, k)
+
+        def go(*a):
+            calls[0] += 1
+            if calls[0] == 2 + 3:  # 2 timing probes + chunks 0 and 1 are saved, the 5th call is "Stop"
+                raise KeyboardInterrupt
+            return run(*a)
+        return go
+    monkeypatch.setattr(sw_mod.engine, "make_chunk", flaky)
+    with pytest.raises(KeyboardInterrupt, match="chunks saved"):
+        qb.sweep(sma_x, DF, **kw, name="ref")
+    cj = json.loads((ref.path / "chunks.json").read_text("utf-8"))
+    assert cj["done"] == [0, 1] and not json.loads((ref.path / "meta.json").read_text("utf-8")).get("finished")
+    monkeypatch.setattr(sw_mod.engine, "make_chunk", real)
+    again = qb.sweep(sma_x, DF, **kw, name="ref")
+    assert again.path == ref.path
+    assert pl.read_parquet(again.path / "variants.parquet").equals(clean) and not (again.path / "chunks.json.tmp").exists()
+    R = np.load(again.path / "returns.npy")
+    assert all(np.allclose(R[i], again.replay_fn(i)["daily"], atol=1e-6) for i in (0, 25, 59))  # rows written before AND after the stop are right
+
+
+def test_returns_policy_auto_top_none(store, monkeypatch):
+    nd = int(DF["ts"].dt.epoch("ms")[-1] // engine.DAY - DF["ts"].dt.epoch("ms")[0] // engine.DAY + 1)
+    monkeypatch.setattr(sw_mod, "BUDGET", nd * 4 * 45)  # room for 45 of the 60 variants: auto = top 30 + 15 uniform random
+    s = qb.sweep(sma_x, DF, GRID, risk={"sl_pct": [None, 0.03]}, name="auto")
+    V, m = s.table.collect(), s.meta
+    assert m["returns_policy"] == "top+random" and m["returns_stored"] == 45 and V["stored"].sum() == 45 and s.returns.shape == (45, nd) and "uniform random" in m["returns_note"]
+    top30 = V.sort("sharpe", descending=True, nulls_last=True).head(30)
+    assert top30["stored"].all()  # the top 30 by Sharpe are always among the stored rows
+    for row in V.filter(pl.col("stored")).iter_rows(named=True):  # every stored row = that variant's own replay
+        assert np.allclose(s.returns[row["row"]], s.replay_fn(row["id"])["daily"], atol=1e-6)
+    t = qb.sweep(sma_x, DF, GRID, name="top", returns="top")
+    assert t.meta["returns_policy"] == "top" and t.meta["returns_stored"] == t.meta["variants"]  # 30 variants <= budget
+    n = qb.sweep(sma_x, DF, GRID, name="none", returns="none")
+    assert n.returns.shape == (0, nd) and n.meta["returns_stored"] == 0 and not n.table.collect()["stored"].any()
+
+
+def test_sweeps_table_and_load(done, store):
+    t = qb.sweeps()
+    assert t.columns == ["id", "name", "kernel", "variants", "data", "date", "size_mb"]
+    s = qb.sweep(sma_x, DF, {"fast": [3, 4], "slow": [12, 16]}, name="mine")
+    assert qb.sweeps().filter(pl.col("name") == "mine").height == 1
+    l = qb.sweep_load("mine")
+    assert l.meta["id"] == s.meta["id"] and qb.sweep_load(s.meta["id"][:6]).path == s.path
+    with pytest.raises(RuntimeError, match="kernel"):
+        l.replay(0)
+    assert qb.sweep_load("mine", sma_x, DF).replay(0).trades.height >= 0
+    with pytest.raises(ValueError, match="differ"):
+        qb.sweep_load("mine", sma_x, DF.head(1000))
+    with pytest.raises(FileNotFoundError):
+        qb.sweep_load("nope")
+
+
+# ---------------- verify, views, guards, cli ----------------
+
+def test_sweep_to_verify(done):
+    kw = dict(tests=["dsr", "pbo", "fdr", "wfa", "robust", "random", "mc"], n_random=50, n_mc=50)
+    v = qb.verify(done, **kw)
+    assert v.verdict in ("PASS", "WARN", "FAIL") and {"dsr", "pbo", "cost_stress", "delay", "random_timing"} <= set(v.tests) and v.info["n_trials"] == 60
+    assert done.verify(**kw).verdict == v.verdict  # sw.verify(...) is the same call
+    assert qb.verify(done.path, tests=["dsr", "pbo", "fdr"], n_random=50, n_mc=50).tests["dsr"].dsr == pytest.approx(v.tests["dsr"].dsr)  # the bare folder reads too
+
+
+def test_views_gating_and_render(done, store):
+    names = {v["name"]: v for v in done.views()}
+    assert {"overview", "best_params", "landscape", "importance", "heatmap_1", "heatmap_2", "parallel", "top50", "variants", "equity_fan", "best_vs_median"} <= set(names) and all(v["shown"] for v in names.values())
+    for v in done.views():
+        o = v["_v"].fn(done)
+        assert o is not None
+    n = qb.sweep(sma_x, DF, GRID, returns="none", name="nr")
+    g = {v["name"]: v for v in n.views()}
+    assert not g["equity_fan"]["shown"] and "returns stored" in g["equity_fan"]["reason"] and g["landscape"]["shown"] and g["overview"]["shown"]
+    from qb.sweepviews import importance
+    imp = importance(done)
+    assert list(imp) and all(0 <= x <= 1 for x in imp.values()) and set(imp) == set(done.params)
+
+
+def test_guards_and_bench(store):
+    with pytest.raises(ValueError, match="takes parameters"):
+        qb.sweep(sma_x, DF, {"fast": [3]})
+    with pytest.raises(ValueError, match="delay"):
+        qb.sweep(sma_x, DF, GRID, delay=0)
+    with pytest.raises(ValueError, match="risk keys"):
+        qb.sweep(sma_x, DF, GRID, risk={"stop": [1]})
+    with pytest.raises(ValueError, match="max_variants"):
+        qb.sweep(sma_x, DF, GRID, max_variants=10)
+    with pytest.raises(ValueError, match="exactly one"):
+        qb.sweep(sma_x, DF, grid=GRID, space={"fast": (2, 9, "int"), "slow": (10, 30, "int")}, n=5)
+    if jit.HAVE:
+        with pytest.raises(TypeError, match="qb.kernel"):
+            qb.sweep(sma_x.py_func, DF, GRID)
+    r = qb.sweep(sma_x, DF, GRID, bench=True)
+    assert r["variants"] == 30 and r["variants_per_s"] > 0 and not list(store.glob("*/meta.json"))  # bench stores nothing
+    s = qb.sweep(sma_x, DF, space={"fast": (2, 9, "int"), "slow": (10, 30, "int")}, n=25, seed=4, name="sp")
+    assert s.meta["variants"] == 25 and s.meta["n"] == 25
+
+
+def test_cli_sweep_bench(capsys):
+    from qubit.cli import main
+    with pytest.raises(SystemExit) as e:
+        main(["sweep-bench", "--variants", "200", "--bars", "600"])
+    assert e.value.code == 0 and "variants/s" in capsys.readouterr().out
+
+
+def test_chunk_equals_python_mode_simulate():
+    """The parallel chunk runner (numba when present) == one-by-one engine.simulate with the plain Python kernel."""
+    arr = engine.arrays(make(900, 5))
+    o, h, l, c, v, ts = arr
+    P = np.array([[3, 12], [5, 20], [8, 30], [2, 9]], float)
+    R = np.array([[0, 0, 0, 0], [0.02, 0.04, 0, 0], [0, 0, 0.03, 40], [0.01, 0, 0.02, 10]], float)
+    M, nd = np.zeros((4, 13)), int(ts[-1] // engine.DAY - ts[0] // engine.DAY + 1)
+    D = np.zeros((4, nd), np.float32)
+    engine.make_chunk(sma_x, 2)(o, h, l, c, v, ts, ts[0] // engine.DAY, nd, P, R, 1, 5e-4, 1.0, False, True, M, D)
+    for i in range(4):
+        r = engine.simulate(sma_x.py_func if jit.HAVE else sma_x, 2, arr, P[i], R[i], bps=5.0)
+        assert np.allclose(M[i], [r["metrics"][k] for k in engine.METRICS], equal_nan=True, rtol=1e-9) and np.allclose(D[i], r["daily"], atol=1e-6)
