@@ -1,1 +1,1 @@
-import qb; qb.pull("BTCUSDT", start="2015-01", end="2026-12")
+import qb; qb.pull("BTCUSDT", start="2009-01", end="2026-12")
