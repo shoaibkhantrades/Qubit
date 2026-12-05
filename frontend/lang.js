@@ -30,6 +30,7 @@ export function initLang({ monaco: M, editor, $, h, ic, token, tabs, open, toast
       const r = await fetch('/api/lang/' + kind, { method: 'POST', signal, headers: { 'X-Qubit-Token': token, 'Content-Type': 'application/json' }, body: JSON.stringify({ code: m.getValue(), path: pathOf(m) || '', ...extra }) });
       if ([401, 403, 503].includes(r.status)) { setDown(true); retry = Date.now() + 10000; return null; }
       const j = await r.json().catch(() => ({}));
+      if (signal?.aborted) return null; // aborted while the body was being read: a newer request owns the answer
       if (!r.ok) { lastErr = j.detail || ''; return null; }
       setDown(false);
       return j.stale ? null : j;
@@ -45,7 +46,7 @@ export function initLang({ monaco: M, editor, $, h, ic, token, tabs, open, toast
     if (!isPy(m)) return;
     const s = S(m), v = m.getVersionId(); s.ac?.abort(); s.ac = new AbortController();
     const j = await call('lint', m, {}, s.ac.signal);
-    if (!j || m.isDisposed() || m.getVersionId() !== v) return; // stale: the text moved on, a newer lint is already scheduled
+    if (!j?.diagnostics || m.isDisposed() || m.getVersionId() !== v) return; // stale: the text moved on, a newer lint is already scheduled
     s.diags = j.diagnostics; s.ver = v; M.editor.setModelMarkers(m, 'ruff', s.diags.map(marker)); panel();
   }
   const lintNow = (m) => { if (m && st.has(m)) clearTimeout(st.get(m).timer); return lint(m); };

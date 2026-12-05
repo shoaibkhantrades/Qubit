@@ -89,7 +89,7 @@ def test_03_results_demo_cards(ui):
     assert 5 < rows.count() < 200, f"table must be virtual (100k rows), DOM rows = {rows.count()}"
     first = p.locator(".k-table .tr").first.locator(".td").first
     before = first.inner_text()
-    p.locator(".k-table .th").first.click()  # sort by id ascending (initial sort is -pnl)
+    p.locator(".k-table .th .tl").first.click()  # sort by id ascending (initial sort is -pnl)
     expect(p.locator(".k-table .th").first).to_have_attribute("aria-sort", "ascending")
     expect(first).to_have_text("0")
     assert before != "0", "sort click did not change the first row"
@@ -125,7 +125,7 @@ def test_04_chart_galleries(ui, script):
             total += 1
             label = c.get_attribute("aria-label") or f"card {i}"
             try:
-                p.wait_for_function("(el) => !!el.querySelector('.js-plotly-plot, canvas, svg.main-svg, .rerr')", c.element_handle(), timeout=15_000)
+                p.wait_for_function("(el) => !!el.querySelector('.js-plotly-plot, canvas, svg.main-svg, .rerr')", arg=c.element_handle(), timeout=15_000)
             except Exception:
                 bad.append(f"{label}: never rendered")
                 continue
@@ -162,7 +162,7 @@ def test_05_theme_toggle_contrast(ui):
         ui.shot("theme-" + mode)
 
 
-TABLE = "import qb\nqb.table({'g': ['a', 'b', 'a', 'c'] * 50, 'v': [float(i) for i in range(200)]}, title='T', tab='Data')\nqb.chart('histogram', {'v': [float(i % 17) for i in range(300)]}, title='H', tab='Data', id='hist')\n"
+TABLE = "import qb\nqb.table({'g': ['a', 'b', 'a', 'c'] * 50, 'v': [float(i) for i in range(200)]}, title='T', tab='Data')\nqb.chart('histogram', {'v': [float(i % 17) for i in range(300)]}, x='v', title='H', tab='Data', id='hist')\n"
 
 
 def test_06_chart_dialog_and_edit(ui):
@@ -199,9 +199,9 @@ def test_07_editor_tooling(ui):
     ui.open("_e2e_edit.py")
     set_code(p, "print(nope)\n")  # lint: undefined name F821
     expect(p.locator("[data-p=problems] .badge")).to_have_text("1", timeout=15_000)
-    set_code(p, "import qb\nqb.", 2)  # completion: Jedi may need its warm-up, so retry the trigger
+    set_code(p, "import qb\nqb.loa", 2)  # completion: the prefix narrows the list (Monaco renders only ~12 rows); Jedi may need its warm-up, so retry the trigger
     for _ in range(4):
-        p.evaluate("() => { const e = monaco.editor.getEditors()[0]; e.setPosition({ lineNumber: 2, column: 4 }); e.trigger('e2e', 'editor.action.triggerSuggest', {}); }")
+        p.evaluate("() => { const e = monaco.editor.getEditors()[0]; e.setPosition({ lineNumber: 2, column: 7 }); e.trigger('e2e', 'editor.action.triggerSuggest', {}); }")
         try:
             expect(p.locator(".suggest-widget.visible")).to_contain_text("load", timeout=8_000)
             break
@@ -244,7 +244,11 @@ def test_09_terminal(ui):
     term.click()
     p.keyboard.type("echo qubit-e2e", delay=20)
     p.keyboard.press("Enter")
-    p.wait_for_function("() => (document.querySelector('#p-terminal .xterm-rows').innerText.match(/qubit-e2e/g) || []).length >= 2", timeout=30_000)  # typed line + its output
+    try:
+        p.wait_for_function("() => (document.querySelector('#p-terminal .xterm-rows').innerText.match(/qubit-e2e/g) || []).length >= 2", timeout=30_000)  # typed line + its output
+    except Exception:
+        shown = p.evaluate("() => (document.querySelector('#p-terminal .xterm-rows') || {}).innerText || ''")
+        pytest.fail(f"terminal never echoed `qubit-e2e` twice (typed line + output). xterm shows: {shown[:400]!r}; server log tail: {''.join(ui.server.log[-8:])[-600:]!r}")
     ui.shot("terminal")
 
 

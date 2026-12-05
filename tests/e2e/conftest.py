@@ -108,7 +108,7 @@ def ui(browser, server, request):
     ctx.set_default_timeout(20_000)
     bad, local = [], (server.base, "data:", "blob:", "about:", "ws://127.0.0.1")
     ctx.on("console", lambda m: m.type == "error" and bad.append(f"console.error: {m.text}"))
-    ctx.on("weberror", lambda w: bad.append(f"uncaught page error: {w.error}"))
+    ctx.on("weberror", lambda w: bad.append(f"uncaught page error: {w.error}\n{(w.error.stack or '')[:700]}"))
     ctx.on("requestfailed", lambda r: "ERR_ABORTED" in (r.failure or "") or bad.append(f"request failed: {r.url} ({r.failure})"))
     ctx.on("request", lambda r: r.url.startswith(local) or bad.append(f"EXTERNAL request (no-external-network rule): {r.url}"))
     ctx.on("response", lambda r: r.status < 400 or r.url.endswith("/favicon.ico") or bad.append(f"HTTP {r.status}: {r.url}"))
