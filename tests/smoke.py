@@ -52,6 +52,17 @@ try:
         assert {"table", "plot", "metrics"} <= kinds, kinds
     H = {"X-Qubit-Token": token, "Content-Type": "application/json"}
     call = lambda method, path, body=None: json.load(http.open(urllib.request.Request(base + path, json.dumps(body).encode() if body else None, H, method=method), timeout=15))
+    r = call("POST", "/api/lang/lint", {"code": "import os\nprint(nope)\n", "path": "_smoke_lint.py"})  # Phase 7a: Ruff diagnostics + format
+    assert {"F401", "F821"} <= {d["code"] for d in r["diagnostics"]}, r
+    assert call("POST", "/api/lang/format", {"code": "x=[1,2]\n"})["code"] == "x = [1, 2]\n"
+    for _ in range(4):  # Jedi: the first request can wait for the background warm-up
+        try:
+            if "loads" in {i["label"] for i in call("POST", "/api/lang/complete", {"code": "import json\njson.lo", "line": 2, "col": 8})["items"]}:
+                break
+        except urllib.error.HTTPError as e:
+            assert e.code == 504, e.code
+    else:
+        sys.exit("FAIL: jedi completion")
     call("PUT", "/api/file", {"path": "_smoke_fail.py", "content": "import qb\nqb.text('partial')\nraise ValueError('smoke boom')\n"})
     try:  # Phase 2.5: a failing run streams an error card (stderr tail), the run store restores it over REST, and the run can be deleted
         with connect(f"ws://{base[len('http://'):]}/ws?token={token}") as ws:

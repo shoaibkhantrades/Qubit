@@ -14,10 +14,10 @@ Browser UI (Monaco + xterm console + Results panel) <-WebSocket-> FastAPI server
 ## Folders
 
 ```
-qubit/    server.py runner.py results.py assets.py cli.py paths.py   (platform code)
+qubit/    server.py runner.py results.py assets.py cli.py paths.py lang.py   (platform code; lang.py = Ruff/Jedi editor tools, P7a)
 qb/       user-facing library (import qb); show.py = result protocol; data/ = crypto data layer (binance.py store.py fetch.py sample.py);
           research: result.py (Result + view registry) charts.py perf.py trades.py backtest.py (P4a), ta.py stats.py study.py (P4b)
-frontend/ index.html app.css app.js ui.js results.js popout.html popout.js
+frontend/ index.html app.css app.js ui.js results.js lang.js popout.html popout.js
 config/   assets.json (pinned libs), assets.lock.json (sha512, committed)
 workspace/  user code; only examples/ is tracked      data/  Parquet data root (gitignored, outside workspace/)
 tests/    pytest + smoke.py (CI)      .qubit/  vendor + runtime data (gitignored)
@@ -47,6 +47,17 @@ Files: `frontend/index.html` (static shell), `app.css` (tokens + components), `a
   - **Security**: user strings only via `textContent`/properties, never `innerHTML`; filters are structured JSON `{col,op,value}` validated server-side (`contains,=,!=,>,>=,<,<=,between,isnull`), no eval/SQL.
 - **Rules**: no framework, no build, no CDN, no new server messages for cosmetic reasons; animation only as a response to user action (open, press, run), never on page load; every control needs a visible `:focus-visible` state and an accessible name (`aria-label`/`title`); do not touch script load order in `index.html` (xterm and Plotly UMD before the Monaco loader).
 
+## Editor language tools (Phase 7a: `qubit/lang.py`, `frontend/lang.js`)
+
+Free and local: Ruff (diagnostics + format, subprocess) and Jedi (complete, hover, signature, definition, in-process). Pinned deps `ruff==0.14.0`, `jedi==0.19.2`; Ruff config = `[tool.ruff]` in `pyproject.toml` (line-length 120; select E9, E711-E714, E721, F, W6, B; ignore F403 F405 B905 B007; no E741, the `o,h,l,c` kernel arguments are fine).
+- **API** (token + Host/Origin guard like everything under `/api/`): `POST /api/lang/<lint|format|complete|hover|signature|definition>` body `{code, path?, line, col, resolve?}`; `code` <= 1,000,000 chars (413), `path` goes through the workspace path guard (400), unknown kind 404, ruff/jedi missing 503, timeout 504 (ruff 10 s, jedi 8 s), unformattable code 422. `line`/`col` are 1-BASED (Monaco); lint/fix positions are 1-based with an exclusive end (= Monaco ranges, ruff counts characters); Jedi wants a 0-based column, `lang._jedi_call` converts (`col - 1`, tested).
+  - `lint` -> `{diagnostics:[{code, message, line, col, end_line, end_col, sev: error|warning|info, unused, url, fix:{safe, message, edits:[{line,col,end_line,end_col,text}]}|null}]}`. error = syntax (`E999` when ruff gives no code), E9, F5/F7/F82x; warning = other F and B; info = W6, E7. `unused` = F401/F841/F842 (faded). Ruff runs as `python -m ruff check --output-format=json --exit-zero --no-cache --config pyproject.toml --stdin-filename <abs path> -` (UTF-8, `CREATE_NO_WINDOW` on Windows, at most 4 at once).
+  - `format` -> `{code}` (`ruff format`, idempotent). `complete` -> `{items:[{label, kind, detail, insert?}]}` (<= 200; with `resolve:<label>` -> `{doc}`, documentation is fetched lazily). `hover` -> `{head, doc, kind, name}`. `signature` -> `{signatures:[{label, doc, params}], active}`. `definition` -> `{locations:[{scope: workspace|qb, path, line, col, name, source}]}`: ONLY files inside `workspace/` or the `qb/` package (<= 1 MB, `.py`) are ever returned (stdlib/site-packages are dropped), so there is no arbitrary file read.
+  - Jedi runs on ONE daemon worker thread (its caches are not thread-safe); a request that waits in the queue is dropped as `{stale:true}` when a newer request for the same `(kind, file)` arrived, and cancelled on timeout. Project = workspace + repo root on `sys.path`, environment = the venv the server runs in. At server start a background job preloads `qb`, `numpy`, `polars` (one small job each, so a user request is served in between).
+- **qb exports for Jedi**: `qb/__init__.py` is lazy (`__getattr__`), which Jedi cannot infer, so an `if TYPE_CHECKING:` block imports the same names (never runs). `tests/test_lang.py` keeps it in sync with `_RESEARCH` (+ `load pull update sql data`): add a lazy export = add it to BOTH. `qb.perf/backtest/sweep/verify` are callable modules; the stub imports the FUNCTION (call signatures work), so `qb.verify.null_test` / `qb.verify.grid` do not autocomplete. Public `qb` functions need a one-line docstring (summary + args): hover and signature help show it.
+- **Frontend** (`lang.js`, ES module imported by `app.js`, `initLang({monaco, editor, $, h, ic, token, tabs, open, toast})`, created in the boot section; `lintNow(model)` after save and before run, `beforeSave(model)` = format on save): lint is debounced 500 ms per model, a response for an older text version is ignored, markers use owner `ruff` (unused = `Unnecessary` tag). **Problems** panel (`#p-problems`, built by JS): listbox, one tab stop with `aria-activedescendant` (arrows, Home/End, Enter), click reveals `file:line:col`, errors-only toggle, count badge on the tab (`.badge`, red when errors else amber), `aria-live` summary (`.sr`), empty state "No problems"; it covers every open `.py` tab. **Quick fix**: ruff `fix.edits` -> Monaco code actions (Ctrl+.): the fix message ("Remove unused import: `os`"), unsafe fixes are marked and never preferred, plus "Fix all auto-fixable problems (N)" (safe fixes, overlapping ones skipped; also F1 action `qubit.fixAll`). **Format**: document formatter provider (Shift+Alt+F, context menu); only the changed middle is replaced, so cursor/scroll stay; format on save = status bar chip `#st-fmt` / F1 "Toggle Format on Save", localStorage `qubit.formatOnSave`, default OFF; an explicit format of unparsable code toasts the reason, format on save stays silent. **Providers**: completion (trigger `.` + typing, kind icons, docs via `resolve`), hover (`head` as a python code fence + docstring), signature help (`(` `,`), definition (read-only `qubit-def:` models for the peek widget; the editor opener opens workspace targets as a tab, qb targets stay a peek), snippets `qbload qbshow qbtable qbplot qbchart qbsweep qbverify kernel cell` (client-side, work offline). **Offline**: any 401/403/503 or network error shows `#st-lt` "Language tools offline" in the status bar (no toast), retries after 10 s, and falls back to Monaco word completion; the editor itself is never affected.
+- **Security**: server strings reach the DOM only via `textContent` and Monaco only as untrusted markdown (`isTrusted:false`, `supportHtml:false`; links, images and `command:` URIs are stripped, `<` escaped). No ad hoc colours: theme keys for suggest/peek/lightbulb/info/warning come from tokens in `defineTheme` (warning squiggle = `--amber`, info = `--dim`).
+
 ## Run protocol
 
 Env for the child: `PYTHONUNBUFFERED=1`, `PYTHONIOENCODING=utf-8`, `PYTHONUTF8=1`, `FORCE_COLOR=1`, `QB_RUN_DIR=.qubit/runs/<run_id>/`
@@ -59,7 +70,7 @@ WebSocket `/ws?token=...`, JSON messages `{type, ...}`:
 - server -> client: `{type:"started", path, run}`, `{type:"clear"}` (right after started, and from `qb.clear()`), `{type:"result", item}`, `{type:"output", stream:"stdout"|"stderr", data}`,
   `{type:"exit", code, seconds, stopped, run}`, `{type:"error", message}`, `{type:"pong"}`
 New message types must keep this shape. A second `run` while busy is rejected with `error`.
-REST (header `X-Qubit-Token`): `GET /api/health` (public), `GET /api/tree`, `GET|PUT|DELETE /api/file`, `POST /api/create`, `POST /api/rename` (move; a folder cannot move into itself), `POST /api/copy {src,dst}` (file or folder, 409 if dst exists), `POST /api/reveal {path}` (opens the OS file manager; `""` = workspace root).
+REST (header `X-Qubit-Token`): `GET /api/health` (public), `GET /api/tree`, `GET|PUT|DELETE /api/file`, `POST /api/create`, `POST /api/rename` (move; a folder cannot move into itself), `POST /api/copy {src,dst}` (file or folder, 409 if dst exists), `POST /api/reveal {path}` (opens the OS file manager; `""` = workspace root), `POST /api/lang/<kind>` (editor language tools, see Editor language tools).
 Results REST (token header, gzip): `GET /api/runs` (newest first), `GET /api/run/<id>/items` (`{meta, items}`), `GET /api/run/<id>/item/<n>/data` (plot json / html / image / parquet bytes, CSP sandbox), `.../rows?offset&limit<=2000&sort=[{col,desc}]&filter=[{col,op,value}]&q=` (`{total, offset, rows}`), `.../stats?col&filter&q`, `.../csv?sort&filter&q` (streamed, same filter/sort), `.../lod?trace&x0&x1&points`, `.../chart?req&sort&filter&q`, `POST .../summary` (see Phase 2.6), `DELETE /api/run/<id>`, `DELETE /api/runs`. Bad id/item/filter = 400/404. Temporal columns filter on their ISO string (`=` is a prefix match, so `2024-05-01` hits the whole day).
 Workspace files are always saved with LF.
 
@@ -293,7 +304,7 @@ Current: plotly.js-dist-min 2.35.2 (`plotly.min.js`, UMD, loaded before the Mona
 
 ## Rules for future code
 
-- Minimal code: dense modules, no boilerplate, no placeholder files, no new Python dependency without a strong reason (now: fastapi, uvicorn, websockets, numpy, polars, tzdata on Windows only; no pandas/pyarrow/duckdb/requests/plotly). Data lives in the data root (`QUBIT_DATA`), never in `workspace/`; no `api.binance.com`.
+- Minimal code: dense modules, no boilerplate, no placeholder files, no new Python dependency without a strong reason (now: fastapi, uvicorn, websockets, numpy, numba, polars, ruff, jedi, tzdata on Windows only; no pandas/pyarrow/duckdb/requests/plotly). Data lives in the data root (`QUBIT_DATA`), never in `workspace/`; no `api.binance.com`.
 - No Node, no CDN, no build step. Must work offline after install.
 - Cross-platform first: Windows paths, LF/CRLF (.bat/.ps1 are CRLF), process-tree kill, UTF-8 console, ASCII-only .ps1/.bat.
 - Security rules above are not optional. Never read/write outside `workspace/`.
@@ -303,5 +314,5 @@ Current: plotly.js-dist-min 2.35.2 (`plotly.min.js`, UMD, loaded before the Mona
 
 P1 walking skeleton (done) | P2 result protocol + viewer (done) | P2.5 viewer hardening (done) | P2.6 advanced output (Tier A done) | P3 crypto data (Binance Vision -> Parquet/Polars; done, verified on the real network for spot + um) |
 P4 research library (4a perf/backtest/views done; 4b ta/stats/study/across/cookbook done) | P5 chart registry (done: Plotly + ECharts) |
-P6 optimization + edge verification (6a engine, 6b verification, 6c sweep driver done) | P7 editor power (Problems/Ruff, autocomplete, terminal, cells) |
+P6 optimization + edge verification (6a engine, 6b verification, 6c sweep driver done) | P7 editor power (7a Problems/Ruff/format/Jedi/snippets done; 7b terminal, session, cells next) |
 P8 exotic charts + studio mode | P9 CI/docs/v1.0.

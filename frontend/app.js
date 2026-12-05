@@ -1,6 +1,7 @@
 // Qubit frontend: vanilla ES module, no build step. Talks to /api/* and /ws with a per-session token.
 // Sections: helpers/icons | dialog, toast, menu | layout | console | Monaco | tabs/files | explorer | run/stop | boot
 import { mount } from '/static/results.js';
+import { initLang } from '/static/lang.js';
 import { $, h, C, ic, toast, ask, menu } from '/static/ui.js';
 if (!window.Terminal || !window.FitAddon || !window.require) {
   document.body.innerHTML = '<pre class="fatal">Frontend libraries are missing.\nRun:  uv run qubit assets   (or: bash install.sh)\nThen reload this page.</pre>';
@@ -128,7 +129,9 @@ const defineTheme = (name) => monaco.editor.defineTheme(name, {
     'editorBracketMatch.background': C('accent') + '26', 'editorBracketMatch.border': C('accent') + '80', 'editorWhitespace.foreground': C('line2'),
     'editorWidget.background': C('raised'), 'editorWidget.border': C('line2'), 'editorSuggestWidget.selectedBackground': C('hover'), 'editorHoverWidget.background': C('raised'), 'editorHoverWidget.border': C('line2'),
     'input.background': C('ink'), 'focusBorder': C('accent'), 'list.hoverBackground': C('hover'), 'list.activeSelectionBackground': C('hover'), 'scrollbarSlider.background': C('line2') + '80', 'scrollbarSlider.hoverBackground': C('line2'),
-    'minimap.background': C('bg'), 'editorOverviewRuler.border': '#0000', 'editorError.foreground': C('loss'), 'editorWarning.foreground': C('accent'),
+    'minimap.background': C('bg'), 'editorOverviewRuler.border': '#0000', 'editorError.foreground': C('loss'), 'editorWarning.foreground': C('amber'), 'editorInfo.foreground': C('dim'), 'editorLightBulb.foreground': C('amber'), 'editorLightBulbAutoFix.foreground': C('accent'), 'editorUnnecessaryCode.opacity': C('text') + '99',
+    'editorSuggestWidget.foreground': C('text'), 'editorSuggestWidget.highlightForeground': C('accent'), 'editorSuggestWidget.selectedForeground': C('text'), 'editorHoverWidget.foreground': C('text'),
+    'peekView.border': C('accent'), 'peekViewEditor.background': C('bg'), 'peekViewEditorGutter.background': C('bg'), 'peekViewResult.background': C('panel'), 'peekViewResult.selectionBackground': C('hover'), 'peekViewTitle.background': C('raised'), 'peekViewEditor.matchHighlightBackground': C('accent') + '40',
   },
 }) || name;
 const editor = monaco.editor.create($('#editor'), {
@@ -219,11 +222,14 @@ async function closeTab(path, force) {
   if (active === path) activate(keys[i + 1] || keys[i - 1] || null); else drawTabs();
   t.model.dispose();
 }
+let lang = null; // language tools (lang.js), created in the boot section
 async function save(t) { // throws on failure
   if (!t || !t.dirty) return;
+  await lang?.beforeSave(t.model); // format on save (toggle, default off)
   const ver = t.model.getAlternativeVersionId();
   await api('/api/file', 'PUT', { path: t.path, content: t.model.getValue() });
   t.savedVer = ver; t.dirty = t.model.getAlternativeVersionId() !== ver; drawTabs();
+  lang?.lintNow(t.model);
 }
 const saveActive = guard(async () => { const t = tabs.get(active); await save(t); if (t) toast('Saved ' + t.path.split('/').pop(), 'ok'); });
 const saveAll = async () => { for (const t of tabs.values()) await save(t); };
@@ -499,6 +505,7 @@ const runCurrent = guard(async () => {
   if (ws.readyState !== WebSocket.OPEN) { toast('Not connected to the Qubit server'); return; }
   ui('running', 'Starting...'); started = false;
   try { await saveAll(); } catch (e) { ui('idle'); throw e; }
+  lang?.lintNow(t.model); // refresh Problems for this run (never blocks it)
   ws.send(JSON.stringify({ type: 'run', path: t.path }));
 });
 $('#run').onclick = runCurrent;
@@ -506,6 +513,7 @@ const stopRun = () => running && ws.readyState === WebSocket.OPEN && ws.send(JSO
 $('#stop').onclick = stopRun;
 
 // ---- boot ----
+lang = initLang({ monaco, editor, $, h, ic, token: TOKEN, tabs, open: openFile, toast });
 $('#st-py').textContent = 'Python …';
 api('/api/health').then((j) => { $('#st-py').textContent = 'Python ' + j.python; }).catch(() => { $('#st-py').textContent = ''; });
 loadTree();

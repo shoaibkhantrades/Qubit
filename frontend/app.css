@@ -232,3 +232,11 @@ dialog input:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 1px var
 .cdlg select,.cdlg input:not([type=checkbox]){height:26px;padding:0 6px;font:12px var(--mono);color:var(--text);background:var(--ink);border:1px solid var(--line2);border-radius:var(--r1)}.cdlg select:focus,.cdlg input:focus{outline:0;border-color:var(--accent)}.cdlg input[type=checkbox]{height:auto;padding:0}
 .cd-pv{position:relative;min-height:0;overflow:hidden;background:var(--ch-bg);border:1px solid var(--line);border-radius:var(--r1)}.cpv{position:absolute;inset:0;height:auto;background:var(--ch-bg);overflow:hidden}
 .cd-st{position:absolute;inset:0;z-index:2;display:grid;place-content:center;padding:12px;text-align:center;color:var(--ch-text);background:color-mix(in srgb,var(--ch-bg) 72%,transparent)}.cd-st[hidden]{display:none}.cd-st[data-k=err]{color:var(--loss)}
+/* Phase 7a: Problems panel, tab badge, status chip (tokens only) */
+#p-problems:not([hidden]){display:flex;flex-direction:column}.ptool{display:flex;align-items:center;justify-content:space-between;height:26px;padding:0 6px 0 12px;border-bottom:1px solid var(--line);color:var(--dim);font-size:12px;flex:none}
+.plist{flex:1;min-height:0;overflow:auto}.plist:focus-visible{outline-offset:-2px}.plist[data-empty]{display:none}
+.prow{display:flex;align-items:center;gap:8px;height:24px;padding:0 12px;cursor:pointer;white-space:nowrap;font-size:12px}.prow:hover{background:var(--hover)}.prow.cur{background:var(--sel);box-shadow:inset 2px 0 var(--accent)}
+.prow .ic svg{width:14px;height:14px}.sev-error{color:var(--loss)}.sev-warning{color:var(--amber)}.sev-info{color:var(--dim)}
+.pmsg{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;color:var(--text)}.pcode{flex:none;font:11px var(--mono);color:var(--dim)}.ploc{flex:none;margin-left:auto;font:11px var(--mono);color:var(--dim)}
+.badge{min-width:16px;height:16px;padding:0 5px;border-radius:8px;background:var(--amber);color:var(--accent-fg);font:500 10px/16px var(--mono);text-align:center}.badge[data-k=error]{background:var(--loss)}.badge[hidden]{display:none}
+#status .chip{padding:0 6px;height:18px;border-radius:var(--r1);color:var(--dim);font:inherit}#status .chip:hover{background:var(--hover);color:var(--text)}#status .chip[aria-pressed=true]{color:var(--accent)}#st-lt{color:var(--amber)}#st-lt[hidden]{display:none}

@@ -358,10 +358,24 @@ def clear():
         _emit({"n": next(_n), "kind": "clear"})
 
 
-def table(df, title=None, tab=None, id=None, **o): return show(df, title, tab, id, "table", **o)
-def plot(fig, title=None, tab=None, id=None, **o): return show(fig, title, tab, id, "plot", **o)
-def metrics(d, title=None, tab=None, id=None, **o): return show(d, title, tab, id, "metrics", **o)
-def text(s, title=None, tab=None, id=None, **o): return show(s, title, tab, id, "text", **o)
-def html(s, title=None, tab=None, id=None, **o): return show(s, title, tab, id, "html", **o)
-def image(b, title=None, tab=None, id=None, **o): return show(b, title, tab, id, "image", **o)
-def echarts(option, title=None, tab=None, id=None, **o): return show(option, title, tab, id, "echarts", **o)
+def table(df, title=None, tab=None, id=None, **o):
+    """Show a DataFrame / array / list of dicts as a paged table card."""
+    return show(df, title, tab, id, "table", **o)
+def plot(fig, title=None, tab=None, id=None, **o):
+    """Show a Plotly figure dict (`{"data": [...], "layout": {...}}`) as a plot card."""
+    return show(fig, title, tab, id, "plot", **o)
+def metrics(d, title=None, tab=None, id=None, **o):
+    """Show a dict of scalars as a metrics card (`{"value", "delta", "color"}` per entry allowed)."""
+    return show(d, title, tab, id, "metrics", **o)
+def text(s, title=None, tab=None, id=None, **o):
+    """Show a string as a monospace text card."""
+    return show(s, title, tab, id, "text", **o)
+def html(s, title=None, tab=None, id=None, **o):
+    """Show untrusted HTML in a sandboxed iframe card (no network, no token access)."""
+    return show(s, title, tab, id, "html", **o)
+def image(b, title=None, tab=None, id=None, **o):
+    """Show PNG/JPEG bytes (or a file path) as an image card."""
+    return show(b, title, tab, id, "image", **o)
+def echarts(option, title=None, tab=None, id=None, **o):
+    """Show an ECharts option (plain JSON dict, `"@token"` colours) as a chart card."""
+    return show(option, title, tab, id, "echarts", **o)

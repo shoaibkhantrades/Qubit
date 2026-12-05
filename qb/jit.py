@@ -22,4 +22,5 @@ prange = _nb.prange if HAVE else range
 
 
 def threads() -> int:
+    """Number of numba threads used by kernels (1 without numba)."""
     return _nb.get_num_threads() if HAVE else 1

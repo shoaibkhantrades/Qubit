@@ -30,6 +30,7 @@ def returns(x="close", n=1, log=False) -> pl.Expr:
 
 
 def sma(x="close", n=20) -> pl.Expr:
+    """Simple moving average of column x over n bars -> column `sma_<n>`."""
     return _c(x).rolling_mean(n).alias(f"sma_{n}")
 
 
@@ -98,6 +99,7 @@ def donchian(n=20, lag=0, high="high", low="low", prefix="dc") -> list[pl.Expr]:
 
 
 def stdev(x="close", n=20, ddof=1) -> pl.Expr:
+    """Rolling standard deviation of column x over n bars -> column `std_<n>`."""
     return _c(x).rolling_std(n, ddof=ddof).alias(f"std_{n}")
 
 
@@ -123,6 +125,7 @@ def vol(n=20, method="cc", ann=1.0, open="open", high="high", low="low", close="
 
 
 def roc(x="close", n=10) -> pl.Expr:
+    """Rate of change: x / x.shift(n) - 1 -> column `roc_<n>`."""
     x = _c(x)
     return (x / x.shift(n) - 1).alias(f"roc_{n}")
 

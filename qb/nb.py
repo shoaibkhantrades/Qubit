@@ -8,6 +8,7 @@ from .jit import njit
 
 @njit
 def sma(x, n):
+    """Simple moving average of x over n bars (NaN warm-up)."""
     n, N = int(n), len(x)
     out, s = np.full(N, np.nan), 0.0
     for i in range(N):
@@ -40,16 +41,19 @@ def smooth(x, n, alpha):
 
 @njit
 def ema(x, n):
+    """Exponential moving average, alpha = 2/(n+1) (NaN warm-up)."""
     return smooth(x, n, 2.0 / (int(n) + 1))
 
 
 @njit
 def wilder(x, n):
+    """Wilder smoothing (RMA), alpha = 1/n; used by rsi/atr."""
     return smooth(x, n, 1.0 / int(n))
 
 
 @njit
 def diff(x, k=1):
+    """x[i] - x[i-k] (NaN for the first k bars)."""
     k, N = int(k), len(x)
     out = np.full(N, np.nan)
     for i in range(k, N):
@@ -59,6 +63,7 @@ def diff(x, k=1):
 
 @njit
 def shift(x, k=1):
+    """Lag x by k bars (x[i-k]); NaN fill. Never use a negative k (look-ahead)."""
     k, N = int(k), len(x)
     out = np.full(N, np.nan)
     for i in range(k, N):
@@ -94,6 +99,7 @@ def rsi(x, n):
 
 @njit
 def true_range(h, l, c):
+    """True range from high/low/close arrays: max(h-l, |h-c_prev|, |l-c_prev|)."""
     N = len(c)
     out = np.empty(N)
     out[0] = h[0] - l[0]
@@ -132,11 +138,13 @@ def rolling_max(x, n):
 
 @njit
 def rolling_min(x, n):
+    """Minimum of the last n values of x (NaN warm-up)."""
     return _extreme(x, n, -1.0)
 
 
 @njit
 def rolling_std(x, n, ddof=1):
+    """Rolling standard deviation of x over n bars (ddof=1 default, NaN warm-up)."""
     n, N = int(n), len(x)
     out, s, s2, x0 = np.full(N, np.nan), 0.0, 0.0, x[0]  # sums of (x - x0): keeps the cancellation small for price-level inputs
     for i in range(N):

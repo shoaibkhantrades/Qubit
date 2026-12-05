@@ -1,5 +1,6 @@
 """qb: user-facing research library (data, analysis, charts, backtest, optimize). Phase 2: qb.show result protocol."""
 import os
+from typing import TYPE_CHECKING
 
 __version__ = "0.1.0"
 RUN_DIR = os.environ.get("QB_RUN_DIR")  # per-run folder set by the Qubit runner (result protocol, see qb/show.py)
@@ -10,6 +11,19 @@ _RESEARCH = {"perf": ("perf", None), "backtest": ("backtest", None), "charts": (
              "view": ("result", "view"), "verify": ("verify", None), "sweep": ("sweep", None), "sweeps": ("sweep", "sweeps"), "sweep_load": ("sweep", "sweep_load"),
              "kernel": ("jit", "njit"), "nb": ("nb", None), "engine": ("engine", None),
              "Result": ("result", "Result"), "Perf": ("perf", "Perf"), "Backtest": ("backtest", "Backtest")}
+
+
+if TYPE_CHECKING:  # static analysis only (Jedi in the editor, pyright, mypy): mirrors the lazy table above; tests/test_lang.py keeps the two in sync
+    from . import charts, data, engine, nb, stats, study, ta, trades  # noqa: F401
+    from .backtest import Backtest, backtest  # noqa: F401
+    from .charts import draw as chart  # noqa: F401
+    from .data import load, pull, sql, update  # noqa: F401
+    from .jit import njit as kernel  # noqa: F401
+    from .perf import Perf, perf  # noqa: F401
+    from .result import Result, view  # noqa: F401
+    from .study import across  # noqa: F401
+    from .sweep import sweep, sweep_load, sweeps  # noqa: F401
+    from .verify import verify  # noqa: F401
 
 
 def __getattr__(name):  # lazy: `import qb` stays fast (polars + data layer load on first use)

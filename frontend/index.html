@@ -59,7 +59,7 @@
           <span class="acts"><span class="acts" id="con-acts"><button id="copy" class="ib" title="Copy console output" aria-label="Copy console output"><i data-i="copy"></i></button><button id="clear" class="ib" title="Clear console" aria-label="Clear console"><i data-i="ban"></i></button></span><button id="hide-bottom" class="ib" title="Hide panel (Mod+J)" aria-label="Toggle panel"><i data-i="chev" class="rot90"></i></button></span>
         </div>
         <div id="p-console" class="pane"><div id="con-empty" class="empty"><i data-i="terminal"></i><b>Console is empty</b><small>Run a .py file with <kbd data-k="Mod+Enter"></kbd></small></div></div>
-        <div id="p-problems" class="pane" hidden><div class="empty"><i data-i="check"></i><b>No problems detected</b><small>Ruff diagnostics arrive in Phase 7</small></div></div>
+        <div id="p-problems" class="pane" hidden></div>
         <div id="p-terminal" class="pane" hidden><div class="empty"><i data-i="prompt"></i><b>Terminal</b><small>An interactive terminal arrives in Phase 7</small></div></div>
       </div>
     </section>
@@ -73,7 +73,7 @@
       <button class="rail" id="rail-results" title="Show Output (Mod+Alt+B)"><i data-i="chart"></i><span>Output</span></button>
     </aside>
   </main>
-  <footer id="status"><span id="st-conn" data-s="idle"><i class="dot"></i>Connecting</span><span id="st-py"></span><span class="sp"></span><span id="st-lang"></span><span id="st-pos"></span><span>UTF-8</span><span>LF</span><span id="st-run" data-s="idle">Idle</span></footer>
+  <footer id="status"><span id="st-conn" data-s="idle"><i class="dot"></i>Connecting</span><span id="st-py"></span><span class="sp"></span><span id="st-lt" role="status" hidden>Language tools offline</span><button id="st-fmt" class="chip" aria-pressed="false" title="Format on save with Ruff (off)">Format on save</button><span id="st-lang"></span><span id="st-pos"></span><span>UTF-8</span><span>LF</span><span id="st-run" data-s="idle">Idle</span></footer>
 </div>
 <dialog id="dlg" aria-labelledby="dlg-t"><form method="dialog"><h2 id="dlg-t"></h2><p id="dlg-m"></p><input id="dlg-i" aria-labelledby="dlg-t" spellcheck="false" autocomplete="off"><div class="btns"><button type="button" id="dlg-x" class="btn">Cancel</button><button id="dlg-ok" class="btn" value="ok">OK</button></div></form></dialog>
 <div id="ctx" role="menu" hidden></div>

@@ -89,6 +89,7 @@ def gammaincc(a, x):
 
 
 def t_cdf(t, df):
+    """CDF of Student's t distribution with df degrees of freedom at t."""
     if not np.isfinite(t):
         return float(t > 0) if not np.isnan(t) else np.nan
     tail = 0.5 * betainc(df / 2, 0.5, df / (df + t * t))
@@ -195,6 +196,7 @@ def bootstrap_ci(x, stat=np.mean, n=2000, conf=0.95, block=None, seed=0) -> Test
 
 
 def skew(x) -> float:
+    """Sample skewness of x (third standardised moment)."""
     x = _a(x)
     m2 = ((x - x.mean()) ** 2).mean() if len(x) else 0
     return float(((x - x.mean()) ** 3).mean() / m2**1.5) if m2 > 0 else np.nan

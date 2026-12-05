@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 import itertools, json
 
-from . import FRONTEND, RUNS, VENDOR, WORKSPACE, __version__, results
+from . import FRONTEND, RUNS, VENDOR, WORKSPACE, __version__, lang, results
 from .paths import PathError, safe_path
 from .results import ResultError, RunStore
 from .runner import Runner, kill_children_on_exit
@@ -47,6 +47,14 @@ class SummaryBody(BaseModel):  # structured: group_by columns + [{col, fn}] aggr
 
 class PathBody(BaseModel):
     path: str
+
+
+class LangBody(BaseModel):  # editor language tools (Phase 7a): code of the open file + 1-based cursor position
+    code: str
+    path: str = ""
+    line: int = 1
+    col: int = 1
+    resolve: str = ""  # complete: name of the item whose documentation is wanted
 
 
 @contextmanager
@@ -87,6 +95,7 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
 
     @asynccontextmanager
     async def lifespan(_):
+        lang.preload(workspace)  # Jedi warm-up (numpy/polars/qb) in the background
         yield
         runner.stop()
 
@@ -223,6 +232,13 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
         except OSError:
             raise HTTPException(500, "cannot open the file manager")
         return {"ok": True}
+
+    @app.post("/api/lang/{kind}")  # lint | format | complete | hover | signature | definition; token/Host/Origin by the guard, 1 MB code cap, workspace path guard
+    def lang_api(kind: str, b: LangBody):
+        try:
+            return lang.run(kind, workspace, b.code, P(b.path) if b.path else None, b.line, b.col, b.resolve)
+        except lang.LangError as e:
+            raise HTTPException(e.status, str(e))
 
     @app.delete("/api/file")
     def delete(path: str):
