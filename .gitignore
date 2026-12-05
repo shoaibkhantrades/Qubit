@@ -12,3 +12,4 @@ workspace/*
 !workspace/examples/
 /data/
 /sweeps/
+tests/e2e/shots/

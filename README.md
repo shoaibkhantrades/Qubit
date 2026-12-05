@@ -27,6 +27,10 @@ Double-click `start.bat` (Windows) / `start.command` (macOS), or `bash start.sh`
 `http://127.0.0.1:<port>/?t=<token>`; the token is per session, so use the URL printed in the terminal.
 Open `examples/hello.py`, press **Run** (Ctrl+Enter). **Stop** kills the whole process tree. Ctrl+S saves.
 
+## Tests
+
+`uv run pytest` (unit, fast). Browser tests: `uv sync --group e2e && uv run playwright install chromium && uv run pytest -m e2e` (see `tests/e2e/README.md`).
+
 ## Commands
 
 `uv run qubit start | doctor | update | assets | version | data doctor|pull|update|list|verify|symbols|rm`

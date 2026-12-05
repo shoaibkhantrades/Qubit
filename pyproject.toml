@@ -14,6 +14,7 @@ qubit = "qubit.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "httpx>=0.27"]
+e2e = ["playwright>=1.49"]  # browser E2E only (uv sync --group e2e); never a runtime dependency
 
 [build-system]
 requires = ["hatchling"]
@@ -34,3 +35,4 @@ ignore = ["F403", "F405", "B905", "B007"]  # `from qb import *` is fine; zip str
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["e2e: headless-browser UI tests, opt-in (uv run pytest -m e2e)"]
