@@ -178,7 +178,7 @@ addEventListener('keydown', (e) => { // global shortcuts: capture phase, so Mona
   const is = (code, ch) => e.code === code || k === ch; // e.code is layout-independent; e.key fallback covers odd layouts
   const act = mod && k === 's' ? saveActive : mod && !e.shiftKey && e.key === 'Enter' ? runCurrent : mod && e.key === '.' ? stopRun
     : mod && !e.shiftKey && !e.altKey && is('KeyB', 'b') ? () => togglePanel('explorer') : mod && !e.shiftKey && !e.altKey && is('KeyJ', 'j') ? () => togglePanel('bottom') : mod && !e.shiftKey && e.altKey && is('KeyB', 'b') ? () => togglePanel('results')
-    : alt && is('KeyN', 'n') ? create(e.shiftKey) : alt && is('KeyW', 'w') ? () => closeTab(active) : null;
+    : alt && e.shiftKey && is('KeyS', 's') ? () => results?.studio() : alt && is('KeyN', 'n') ? create(e.shiftKey) : alt && is('KeyW', 'w') ? () => closeTab(active) : null;
   if (act) { e.preventDefault(); e.stopPropagation(); act(); }
 }, true);
 
@@ -471,7 +471,7 @@ for (const t of ['dragover', 'drop']) addEventListener(t, (e) => { // a file dra
 $('#new-file').onclick = create(false); $('#new-dir').onclick = create(true); $('#refresh').onclick = () => loadTree(); $('#collapse').onclick = collapseAll;
 
 // ---- results viewer (frontend/results.js) ----
-results = mount($('#results-body'), { token: TOKEN, C, ic, menu, toast, ask, runsel: $('#runsel'), colsBtn: $('#cols'), moreBtn: $('#rmore') });
+results = mount($('#results-body'), { token: TOKEN, C, ic, menu, toast, ask, runsel: $('#runsel'), colsBtn: $('#cols'), moreBtn: $('#rmore'), studioBtn: $('#studio') });
 results.restore().catch(() => {}); // reload: show the newest run again
 // ---- run / stop over WebSocket ----
 const LABEL = { idle: 'Idle', running: 'Running', ok: 'Finished', fail: 'Failed', stopped: 'Stopped', offline: 'Disconnected' };
