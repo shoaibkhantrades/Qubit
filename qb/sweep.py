@@ -433,15 +433,16 @@ class SweepResult(Result):
             pk.replay = self.replay_fn
         return pk
 
-    def top(self, n=20, metric=None):
+    def top(self, n=20, metric=None, min_trades=0):
+        """Best n variants by `metric` (default: the sweep metric; vol/turnover ascending). min_trades drops variants with fewer trades (a Sharpe from 12 trades is noise)."""
         import polars as pl
         m = metric or self.meta["metric"]
         if m not in METRICS:
             raise ValueError(f"metric must be one of {METRICS}")
-        return self.table.filter(pl.col(m).is_not_null() & pl.col(m).is_finite()).sort(m, descending=m not in LOWER).head(n).collect()
+        return self.table.filter(pl.col(m).is_not_null() & pl.col(m).is_finite() & (pl.col("n_trades") >= min_trades)).sort(m, descending=m not in LOWER).head(n).collect()
 
-    def best(self) -> dict:
-        t = self.top(1)
+    def best(self, min_trades=0) -> dict:
+        t = self.top(1, min_trades=min_trades)
         if not t.height:
             raise ValueError("no variant has a finite " + self.meta["metric"])
         return t.row(0, named=True)
@@ -457,12 +458,12 @@ class SweepResult(Result):
         risk = tuple(float(r.get(k, m["risk_const"].get(k, 0.0)) or 0.0) for k in RISK)
         return engine.simulate(x["f"], x["k"], x["arr"], [float(r[k]) for k in m["kparams"]], risk, delay=d or m["delay"], bps=m["bps"] * mult, lev=m["lev"], fixed=m["sizing"] == "fixed")
 
-    def replay(self, rank=0, id=None, mult=1.0, d=None):
+    def replay(self, rank=0, id=None, mult=1.0, d=None, min_trades=0):
         """Full replay of one variant (rank 0 = best by the sweep metric, or id=) -> qb.Backtest with every performance view; its metrics equal the variant's table row."""
         import polars as pl
 
         from .backtest import Backtest
-        r = self._row(id) if id is not None else self.top(rank + 1).row(rank, named=True)
+        r = self._row(id) if id is not None else self.top(rank + 1, min_trades=min_trades).row(rank, named=True)
         res = self.replay_fn(r["id"], mult, d)
         o, h, l, c, v, ts = self._ctx["arr"]
         m, tsx = self.meta, pl.Series(ts).cast(pl.Datetime("ms", "UTC"))

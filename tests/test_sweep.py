@@ -276,3 +276,16 @@ def test_no_inf_in_store_or_table(store):
         assert not any(t[m].is_infinite().any() or t[m].is_nan().any() for m in engine.METRICS) and t["profit_factor"].null_count() == 2
     import json as j
     j.dumps(s.table.collect().to_dicts(), allow_nan=False)  # what the viewer's REST rows must survive
+
+
+def test_min_trades_ranking_and_warning(done):
+    n = done.top(5, "n_trades")["n_trades"].to_list()
+    assert n == sorted(n, reverse=True) and done.best(min_trades=0)["id"] == done.top(1)["id"][0]
+    k = int(done.table.collect()["n_trades"].median())
+    t = done.top(100, min_trades=k)
+    assert t.height and (t["n_trades"] >= k).all() and done.best(min_trades=k)["id"] == t["id"][0] and done.replay(0, min_trades=k).trades.height == t["n_trades"][0]
+    assert done.top(5, min_trades=10 ** 9).height == 0
+    with pytest.raises(ValueError, match="finite"):
+        done.best(min_trades=10 ** 9)
+    card = next(v for v in done.views() if v["name"] == "best_params")["_v"].fn(done)
+    assert ("Warning" in card) == (done.best()["n_trades"] < 30)
