@@ -1,5 +1,5 @@
 """Qubit local server: FastAPI + WebSocket. Loopback only; Host/Origin checked; token required."""
-import asyncio, mimetypes, os, secrets, shutil, signal, socket, subprocess, sys, webbrowser
+import asyncio, atexit, mimetypes, os, secrets, shutil, signal, socket, subprocess, sys, webbrowser
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
@@ -12,7 +12,8 @@ from pydantic import BaseModel
 
 import itertools, json
 
-from . import FRONTEND, RUNS, VENDOR, WORKSPACE, __version__, lang, results
+from . import FRONTEND, ROOT, RUNS, VENDOR, WORKSPACE, __version__, lang, results, term
+from .session import Session
 from .paths import PathError, safe_path
 from .results import ResultError, RunStore
 from .runner import Runner, kill_children_on_exit
@@ -83,6 +84,8 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
     vendor.mkdir(parents=True, exist_ok=True)
     store = RunStore(runs)
     runner = Runner(workspace, runs=store)
+    session = Session(workspace, store)  # Phase 7b: one long-lived Python process shared by every tab
+    atexit.register(session.kill)
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     origins = {f"http://{h}" for h in hosts}
 
@@ -98,9 +101,12 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
         lang.preload(workspace)  # Jedi warm-up (numpy/polars/qb) in the background
         yield
         runner.stop()
+        session.kill()
+        for p in list(terms):  # server stop: no shell survives
+            p.kill()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.runner = runner
+    app.state.runner, app.state.session, terms = runner, session, set()
     app.add_middleware(GZipMiddleware, minimum_size=1024)
 
     @app.middleware("http")
@@ -279,14 +285,15 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
 
     @app.delete("/api/run/{rid}")
     def delete_run(rid: str):
-        if runner.busy and runner.run_id == rid:
+        if (runner.busy and runner.run_id == rid) or (session.alive and session.run_id == rid):
             raise HTTPException(409, "run is still running")
         R(store.delete, rid)
         return {"ok": True}
 
     @app.delete("/api/runs")
     def clear_runs():
-        return {"ok": True, "deleted": store.clear(runner.run_id if runner.busy else None)}
+        keep = {runner.run_id if runner.busy else None, session.run_id if session.alive else None} - {None}
+        return {"ok": True, "deleted": store.clear(keep)}
 
     @app.get("/api/run/{rid}/items")
     def run_items(rid: str):
@@ -333,6 +340,24 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
         first = R(next, gen)  # run the query once up front so bad input is a 400, not a broken stream
         return StreamingResponse(itertools.chain([first], gen), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="run{int(rid)}-item{n}.csv"'})
 
+    async def cell(m: dict):
+        """Validate + start one session cell; returns an error text or None. One cell at a time, never during a fresh Run."""
+        if runner.busy:
+            return "A Run (fresh process) is in progress: wait for it or Stop it, then run the cell"
+        if session.busy:
+            return "A cell is still running in the session (Stop interrupts it)"
+        code, cid, line0 = m.get("code"), m.get("id"), m.get("line0", 0)
+        if not isinstance(code, str) or len(code) > 1_000_000 or not isinstance(cid, str) or len(cid) > 64 or not isinstance(line0, int) or line0 < 0:
+            return "invalid cell"
+        try:
+            p = P(m.get("path", ""))
+        except HTTPException as e:
+            return e.detail
+        try:
+            await session.run_cell(cid, code, p.relative_to(workspace).as_posix() or "<cell>", line0, str(p))
+        except (RuntimeError, OSError) as e:
+            return str(e)
+
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket):
         if not trusted(ws.headers) or not authed(ws.query_params.get("token", "")):
@@ -347,6 +372,8 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
                 pass
 
         task = None
+        session.clients.add(send)
+        await send(session.status())  # reconnect / reload: reattach to a living session
         try:
             while True:
                 try:
@@ -370,16 +397,71 @@ def create_app(workspace: Path, token: str, port: int, vendor: Path = VENDOR, fr
                     task = asyncio.create_task(runner.run(p, send))
                 elif kind == "stop":
                     runner.stop()
+                elif kind == "cell":  # Phase 7b session mode: {id, code, path, line0}
+                    err = await cell(m)
+                    if err:
+                        await send({"type": "error", "message": err, "cell": str(m.get("id", ""))[:64]})
+                elif kind == "interrupt":
+                    session.interrupt()
+                elif kind == "session":
+                    act = m.get("action")
+                    if act == "restart":
+                        await session.restart()
+                    elif act == "stop":
+                        await session.stop()
+                    elif act == "clear":
+                        session.clear() if not session.busy else await send({"type": "error", "message": "Wait for the running cell (or interrupt it) before clearing outputs"})
+                    else:
+                        await send(session.status())
                 elif kind == "ping":
                     await send({"type": "pong"})
                 else:
                     await send({"type": "error", "message": f"unknown message type: {kind}"})
         except WebSocketDisconnect:
             pass
-        finally:  # browser closed or reloaded: never leave a child running
+        finally:  # browser closed or reloaded: never leave a run child running (the session survives for reattach)
+            session.clients.discard(send)
             runner.stop()
             if task:
                 await asyncio.gather(task, return_exceptions=True)
+
+    @app.websocket("/ws/term")  # Phase 7b: the user's own shell (same trust level as Run), token + Host/Origin like /ws
+    async def ws_term(ws: WebSocket):
+        if not trusted(ws.headers) or not authed(ws.query_params.get("token", "")):
+            await ws.close(code=1008)
+            return
+        await ws.accept()
+        q = ws.query_params
+        try:
+            p = term.Pty(ROOT, int(q.get("cols") or 100), int(q.get("rows") or 30))
+        except (OSError, ValueError, ImportError) as e:
+            await ws.send_json({"type": "error", "message": f"Cannot start the terminal: {e}"})
+            await ws.close()
+            return
+        terms.add(p)
+
+        async def pump():
+            while (data := await p.read()) is not None:
+                await ws.send_json({"type": "output", "data": data})
+            await ws.send_json({"type": "exit", "code": p.code})
+
+        out = asyncio.create_task(pump())
+        try:
+            while True:
+                m = await ws.receive_json()
+                if not isinstance(m, dict):
+                    continue
+                if m.get("type") == "input" and isinstance(m.get("data"), str):
+                    p.write(m["data"])
+                elif m.get("type") == "resize":
+                    p.resize(int(m.get("cols") or 100), int(m.get("rows") or 30))
+        except (WebSocketDisconnect, ValueError, TypeError, RuntimeError):
+            pass
+        finally:  # tab closed / reload: kill the shell tree
+            p.kill()
+            terms.discard(p)
+            out.cancel()
+            await asyncio.gather(out, return_exceptions=True)
 
     app.mount("/static", StaticFiles(directory=frontend), name="static")
     app.mount("/vendor", StaticFiles(directory=vendor), name="vendor")

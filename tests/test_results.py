@@ -140,6 +140,7 @@ def test_integration_demo_over_websocket(tmp_path):
         s.send_json({"type": "run", "path": "examples/results_demo.py"})
         while not msgs or msgs[-1]["type"] != "exit":
             msgs.append(s.receive_json())
+    msgs = [m for m in msgs if m["type"] != "session"]  # P7b: every connect first gets the session status
     res = [m["item"] for m in msgs if m["type"] == "result"]
     assert msgs[0]["type"] == "started" and msgs[-1]["code"] == 0, [m for m in msgs if m["type"] in ("output", "error")]
     assert {"text", "metrics", "plot", "table", "html"} <= {i["kind"] for i in res} and sum(i.get("id") == "progress" for i in res) == 10
@@ -253,6 +254,7 @@ def test_running_run_cannot_be_deleted(tmp_path):
     c, ws, H = client_for(tmp_path)
     (ws / "slow.py").write_text("import time\nprint('go', flush=True)\ntime.sleep(20)\n", encoding="utf-8")
     with c.websocket_connect("ws://127.0.0.1:8765/ws?token=tok") as s:
+        assert s.receive_json()["type"] == "session"  # P7b status on connect
         s.send_json({"type": "run", "path": "slow.py"})
         rid = s.receive_json()["run"]
         assert c.delete(f"/api/run/{rid}", headers=H).status_code == 409

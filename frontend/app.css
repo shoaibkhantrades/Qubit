@@ -141,7 +141,7 @@ body.dragging{user-select:none}
 .btab:hover,.btab.on{color:var(--text)}.btab.on::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--accent)}
 .btab{white-space:nowrap}#btabs>span{display:flex;flex:none}.btab svg{width:14px;height:14px}
 #center{container-type:inline-size}@container (max-width:420px){.btab svg{display:none}.btab{padding:0 7px;letter-spacing:.03em}}
-.pane{position:relative;min-height:0;min-width:0;overflow:hidden}#p-console{padding:6px 0 0 12px}
+.pane{position:relative;min-height:0;min-width:0;overflow:hidden}#p-console,#p-terminal{padding:6px 0 0 12px}#p-terminal{background:var(--ink)}
 #p-console .empty{left:-12px;z-index:2}
 
 /* results */

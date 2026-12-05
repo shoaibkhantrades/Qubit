@@ -69,7 +69,7 @@ class Tail:
 
 class RunStore:
     def __init__(self, root: Path, keep: int = KEEP):
-        self.root, self.keep = Path(root), keep
+        self.root, self.keep, self.live = Path(root), keep, set()  # live = run ids never pruned (the session run)
         self.root.mkdir(parents=True, exist_ok=True)
 
     def ids(self) -> list:
@@ -89,13 +89,15 @@ class RunStore:
         meta = self.meta(rid) or {"id": rid}
         atomic_json(d / "meta.json", {**meta, "seconds": seconds, "code": code, "stopped": stopped})
         for old in self.ids()[self.keep:]:
-            shutil.rmtree(self.root / str(old), ignore_errors=True)
+            if str(old) not in self.live:
+                shutil.rmtree(self.root / str(old), ignore_errors=True)
 
     def delete(self, rid: str) -> None:
         shutil.rmtree(self.dir(rid), ignore_errors=True)
 
-    def clear(self, keep: str | None = None) -> int:
-        gone = [i for i in self.ids() if str(i) != keep]
+    def clear(self, keep=None) -> int:
+        keep = {keep} if isinstance(keep, str) else set(keep or ())
+        gone = [i for i in self.ids() if str(i) not in keep]
         for i in gone:
             shutil.rmtree(self.root / str(i), ignore_errors=True)
         return len(gone)

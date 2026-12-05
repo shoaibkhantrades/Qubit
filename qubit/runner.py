@@ -8,6 +8,31 @@ from .results import RunStore, error_item, follow
 WIN = os.name == "nt"
 
 
+SPAWN = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if WIN
+         else {"start_new_session": True})  # own process group => killable as a tree, no console window
+
+
+def child_env(run_dir: Path) -> dict:
+    """Environment of a run child (fresh Run and the session process share it)."""
+    env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1",
+           "FORCE_COLOR": "1", "QB_RUN_DIR": str(run_dir), "QB_DATA_DIR": str(DATA),
+           "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")]))}
+    env.setdefault("NUMBA_CACHE_DIR", str(ROOT / ".qubit" / "numba"))  # compiled kernels survive between runs
+    env.setdefault("NUMBA_NUM_THREADS", str(max(1, (os.cpu_count() or 2) - 1)))  # leave one core for the UI / server
+    return env
+
+
+def kill_tree(p) -> None:
+    """Kill a child started with SPAWN and everything it started."""
+    try:
+        if WIN:
+            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        else:
+            os.killpg(p.pid, signal.SIGKILL)
+    except OSError:
+        p.kill()
+
+
 class Runner:
     def __init__(self, workspace: Path, python: str = sys.executable, runs: RunStore | None = None):
         self.workspace, self.python, self.proc, self.stopped, self.run_id = workspace, python, None, False, None
@@ -29,13 +54,7 @@ class Runner:
         rel = script.relative_to(self.workspace).as_posix()
         run_id, run_dir = self.runs.new(rel)
         self.run_id, err = run_id, ""  # persistent .qubit/runs/<id>/ = QB_RUN_DIR (meta.json, items.jsonl, data/)
-        env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1",
-               "FORCE_COLOR": "1", "QB_RUN_DIR": str(run_dir), "QB_DATA_DIR": str(DATA),
-               "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")]))}
-        env.setdefault("NUMBA_CACHE_DIR", str(ROOT / ".qubit" / "numba"))  # compiled kernels survive between runs
-        env.setdefault("NUMBA_NUM_THREADS", str(max(1, (os.cpu_count() or 2) - 1)))  # leave one core for the UI / server
-        kw = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if WIN
-              else {"start_new_session": True})  # own process group => killable as a tree
+        env, kw = child_env(run_dir), SPAWN
         self.stopped, t0 = False, time.monotonic()
         try:
             self.proc = proc = subprocess.Popen([self.python, str(script)], cwd=self.workspace, env=env,
@@ -83,13 +102,7 @@ class Runner:
         if p is None or p.poll() is not None:
             return False
         self.stopped = True
-        try:
-            if WIN:
-                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
-            else:
-                os.killpg(p.pid, signal.SIGKILL)
-        except OSError:
-            p.kill()
+        kill_tree(p)
         return True
 
 

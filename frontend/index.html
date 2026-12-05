@@ -56,11 +56,11 @@
       <div id="bottom">
         <div class="bar" id="btabs">
           <span role="tablist" aria-label="Panels"><button data-p="console" class="btab on" role="tab" aria-selected="true"><i data-i="terminal"></i>Console</button><button data-p="problems" class="btab" role="tab" aria-selected="false" tabindex="-1"><i data-i="alert"></i>Problems</button><button data-p="terminal" class="btab" role="tab" aria-selected="false" tabindex="-1"><i data-i="prompt"></i>Terminal</button></span>
-          <span class="acts"><span class="acts" id="con-acts"><button id="copy" class="ib" title="Copy console output" aria-label="Copy console output"><i data-i="copy"></i></button><button id="clear" class="ib" title="Clear console" aria-label="Clear console"><i data-i="ban"></i></button></span><button id="hide-bottom" class="ib" title="Hide panel (Mod+J)" aria-label="Toggle panel"><i data-i="chev" class="rot90"></i></button></span>
+          <span class="acts"><span class="acts" id="con-acts"><button id="copy" class="ib" title="Copy console output" aria-label="Copy console output"><i data-i="copy"></i></button><button id="clear" class="ib" title="Clear console" aria-label="Clear console"><i data-i="ban"></i></button></span><span class="acts" id="term-acts" hidden><button id="term-new" class="ib" title="New shell (kills the current one)" aria-label="New shell"><i data-i="refresh"></i></button></span><button id="hide-bottom" class="ib" title="Hide panel (Mod+J)" aria-label="Toggle panel"><i data-i="chev" class="rot90"></i></button></span>
         </div>
         <div id="p-console" class="pane"><div id="con-empty" class="empty"><i data-i="terminal"></i><b>Console is empty</b><small>Run a .py file with <kbd data-k="Mod+Enter"></kbd></small></div></div>
         <div id="p-problems" class="pane" hidden></div>
-        <div id="p-terminal" class="pane" hidden><div class="empty"><i data-i="prompt"></i><b>Terminal</b><small>An interactive terminal arrives in Phase 7</small></div></div>
+        <div id="p-terminal" class="pane" hidden></div>
       </div>
     </section>
     <div class="split v" role="separator" aria-orientation="vertical" aria-label="Resize output" tabindex="0" data-var="--results-w" data-axis="x" data-sign="-1"></div>
