@@ -44,6 +44,8 @@
             <dt>New file</dt><dd><kbd data-k="Alt"></kbd><kbd>N</kbd></dd>
             <dt>New folder</dt><dd><kbd data-k="Alt"></kbd><kbd data-k="Shift"></kbd><kbd>N</kbd></dd>
             <dt>Run file</dt><dd><kbd data-k="Mod"></kbd><kbd>Enter</kbd></dd>
+            <dt>Run cell (# %%)</dt><dd><kbd data-k="Shift"></kbd><kbd>Enter</kbd></dd>
+            <dt>Run all cells</dt><dd><kbd data-k="Mod"></kbd><kbd data-k="Shift"></kbd><kbd>Enter</kbd></dd>
             <dt>Stop run</dt><dd><kbd data-k="Mod"></kbd><kbd>.</kbd></dd>
             <dt>Close tab</dt><dd><kbd data-k="Alt"></kbd><kbd>W</kbd></dd>
             <dt>Toggle explorer</dt><dd><kbd data-k="Mod"></kbd><kbd>B</kbd></dd>
@@ -73,7 +75,7 @@
       <button class="rail" id="rail-results" title="Show Output (Mod+Alt+B)"><i data-i="chart"></i><span>Output</span></button>
     </aside>
   </main>
-  <footer id="status"><span id="st-conn" data-s="idle"><i class="dot"></i>Connecting</span><span id="st-py"></span><span class="sp"></span><span id="st-lt" role="status" hidden>Language tools offline</span><button id="st-fmt" class="chip" aria-pressed="false" title="Format on save with Ruff (off)">Format on save</button><span id="st-lang"></span><span id="st-pos"></span><span>UTF-8</span><span>LF</span><span id="st-run" data-s="idle">Idle</span></footer>
+  <footer id="status"><span id="st-conn" data-s="idle"><i class="dot"></i>Connecting</span><span id="st-py"></span><span class="sp"></span><button id="st-sess" class="chip" hidden title="Session: variables survive between cells (click for the menu)" aria-label="Session menu">Session off</button><span id="st-lt" role="status" hidden>Language tools offline</span><button id="st-fmt" class="chip" aria-pressed="false" title="Format on save with Ruff (off)">Format on save</button><span id="st-lang"></span><span id="st-pos"></span><span>UTF-8</span><span>LF</span><span id="st-run" data-s="idle">Idle</span></footer>
 </div>
 <dialog id="dlg" aria-labelledby="dlg-t"><form method="dialog"><h2 id="dlg-t"></h2><p id="dlg-m"></p><input id="dlg-i" aria-labelledby="dlg-t" spellcheck="false" autocomplete="off"><div class="btns"><button type="button" id="dlg-x" class="btn">Cancel</button><button id="dlg-ok" class="btn" value="ok">OK</button></div></form></dialog>
 <div id="ctx" role="menu" hidden></div>

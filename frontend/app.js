@@ -2,6 +2,7 @@
 // Sections: helpers/icons | dialog, toast, menu | layout | console | Monaco | tabs/files | explorer | run/stop | boot
 import { mount } from '/static/results.js';
 import { initLang } from '/static/lang.js';
+import { initCells } from '/static/cells.js';
 import { $, h, C, ic, toast, ask, menu } from '/static/ui.js';
 if (!window.Terminal || !window.FitAddon || !window.require) {
   document.body.innerHTML = '<pre class="fatal">Frontend libraries are missing.\nRun:  uv run qubit assets   (or: bash install.sh)\nThen reload this page.</pre>';
@@ -175,7 +176,7 @@ addEventListener('keydown', (e) => { // global shortcuts: capture phase, so Mona
   if (document.querySelector('dialog[open]') || e.isComposing) return; // any modal (confirm dialog, chart dialog)
   const mod = e.ctrlKey || e.metaKey, alt = e.altKey && !mod, k = e.key.toLowerCase();
   const is = (code, ch) => e.code === code || k === ch; // e.code is layout-independent; e.key fallback covers odd layouts
-  const act = mod && k === 's' ? saveActive : mod && e.key === 'Enter' ? runCurrent : mod && e.key === '.' ? stopRun
+  const act = mod && k === 's' ? saveActive : mod && !e.shiftKey && e.key === 'Enter' ? runCurrent : mod && e.key === '.' ? stopRun
     : mod && !e.shiftKey && !e.altKey && is('KeyB', 'b') ? () => togglePanel('explorer') : mod && !e.shiftKey && !e.altKey && is('KeyJ', 'j') ? () => togglePanel('bottom') : mod && !e.shiftKey && e.altKey && is('KeyB', 'b') ? () => togglePanel('results')
     : alt && is('KeyN', 'n') ? create(e.shiftKey) : alt && is('KeyW', 'w') ? () => closeTab(active) : null;
   if (act) { e.preventDefault(); e.stopPropagation(); act(); }
@@ -250,7 +251,7 @@ async function closeTab(path, force) {
   if (active === path) activate(keys[i + 1] || keys[i - 1] || null); else drawTabs();
   t.model.dispose();
 }
-let lang = null; // language tools (lang.js), created in the boot section
+let lang = null, cells = null; // language tools (lang.js) and session cells (cells.js), created in the boot section
 async function save(t) { // throws on failure
   if (!t || !t.dirty) return;
   await lang?.beforeSave(t.model); // format on save (toggle, default off)
@@ -474,7 +475,7 @@ results = mount($('#results-body'), { token: TOKEN, C, ic, menu, toast, ask, run
 results.restore().catch(() => {}); // reload: show the newest run again
 // ---- run / stop over WebSocket ----
 const LABEL = { idle: 'Idle', running: 'Running', ok: 'Finished', fail: 'Failed', stopped: 'Stopped', offline: 'Disconnected' };
-let ws, running = false, started = false, t0 = 0, timer = 0, wasDown = false;
+let ws, running = false, started = false, t0 = 0, timer = 0, wasDown = false, viewRun = 0, sessRun = 0, cellOn = false;
 function ui(state, text) {
   running = state === 'running';
   $('#run').disabled = running || state === 'offline'; $('#stop').disabled = !running;
@@ -489,7 +490,8 @@ function connect() {
   ws.onclose = () => { clearInterval(timer); wasDown = true; conn('offline', 'Disconnected'); ui('offline'); setTimeout(connect, 1000); };
 }
 let pop = null, popTimer = 0, live = null;
-function relay(m) { // main window -> pop-out: same message content as the WebSocket, only while a pop-out is open
+function relay(m) { // main window -> pop-out: same message content as the WebSocket, only while a pop-out is open (session items carry `run` and stay in the main window)
+  if ((m.type === 'result' || m.type === 'clear') && m.run) return;
   if (m.type === 'started') live = { run: m.run, path: m.path }; else if (m.type === 'exit') live = null;
   if (pop && !pop.closed && ['started', 'result', 'clear', 'exit'].includes(m.type)) bc.postMessage(m.type === 'started' ? { t: 'started', ...live } : m.type === 'result' ? { t: 'result', item: m.item } : { t: m.type });
 }
@@ -507,14 +509,16 @@ $('#popout').onclick = () => {
 addEventListener('beforeunload', () => { bc.postMessage({ t: 'bye' }); if (pop && !pop.closed) pop.close(); });
 function onMsg(m) {
   relay(m);
+  if (m.type === 'session' && m.run) sessRun = m.run;
+  if (cells?.handle(m)) return;
   if (m.type === 'started') {
     if (off.has('bottom')) { showPane(btabs[0]); togglePanel('bottom', false); } // a run always reveals its console
-    started = true; results.runStarted(m.run, m.path); t0 = performance.now(); resetTerm(); $('#con-empty').hidden = true; out(`\x1b[2m$ python ${m.path}\x1b[0m\r\n`);
+    started = true; viewRun = m.run; results.runStarted(m.run, m.path); t0 = performance.now(); resetTerm(); $('#con-empty').hidden = true; out(`\x1b[2m$ python ${m.path}\x1b[0m\r\n`);
     timer = setInterval(() => ui('running', `Running ${((performance.now() - t0) / 1000).toFixed(1)}s`), 100); ui('running', 'Running 0.0s');
   } else if (m.type === 'result') {
-    results.add(m.item);
+    if (!m.run || m.run === viewRun) results.add(m.item); // session items of a run the viewer is not showing are in the store (run history)
   } else if (m.type === 'clear') {
-    results.clear();
+    if (!m.run || m.run === viewRun) results.clear();
   } else if (m.type === 'output') {
     out(m.stream === 'stderr' ? `\x1b[91m${m.data}\x1b[0m` : m.data);
   } else if (m.type === 'exit') {
@@ -537,11 +541,24 @@ const runCurrent = guard(async () => {
   ws.send(JSON.stringify({ type: 'run', path: t.path }));
 });
 $('#run').onclick = runCurrent;
-const stopRun = () => running && ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ type: 'stop' }));
+const stopRun = () => cells?.busy() ? cells.interrupt() : running && ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ type: 'stop' })); // a session cell is interrupted (KeyboardInterrupt), a Run is killed
 $('#stop').onclick = stopRun;
 
 // ---- boot ----
 lang = initLang({ monaco, editor, $, h, ic, token: TOKEN, tabs, open: openFile, toast });
+cells = initCells({ monaco, editor, $, menu, toast, send: (m) => ws?.readyState === WebSocket.OPEN && (ws.send(JSON.stringify(m)), true), pathOf: (m) => [...tabs.values()].find((t) => t.model === m)?.path,
+  onState(state, m) { // session cell lifecycle -> the same run pill / Stop button / Output panel as a Run
+    if (state === 'running') {
+      if (running && !cellOn) return; // a fresh Run owns the pill
+      if (off.has('bottom')) { showPane(btabs[0]); togglePanel('bottom', false); }
+      if (viewRun !== sessRun) { viewRun = sessRun; results.runStarted(sessRun, active); }
+      cellOn = true; $('#con-empty').hidden = true; out('\x1b[2m[cell]\x1b[0m\r\n'); clearInterval(timer); t0 = performance.now();
+      timer = setInterval(() => ui('running', `Cell ${((performance.now() - t0) / 1000).toFixed(1)}s`), 100); ui('running', 'Cell 0.0s');
+    } else if (cellOn) {
+      clearInterval(timer); cellOn = false;
+      if (state === 'ok' || state === 'error') { ui(state === 'ok' ? 'ok' : 'fail', `Cell ${state === 'ok' ? 'done' : 'failed'} in ${m.seconds ?? '?'}s`); results.runEnded(); } else ui('idle');
+    }
+  } });
 $('#st-py').textContent = 'Python …';
 api('/api/health').then((j) => { $('#st-py').textContent = 'Python ' + j.python; }).catch(() => { $('#st-py').textContent = ''; });
 loadTree();

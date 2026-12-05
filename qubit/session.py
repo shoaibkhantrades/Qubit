@@ -13,12 +13,26 @@ GB = 1 << 30
 def _child() -> None:
     import builtins, io, linecache, queue, threading, traceback, _thread
 
+    if os.environ.get("QB_SESSION_DEBUG"):  # startup hang diagnosis: dump every thread's stack to the raw stderr pipe after 8 s
+        import faulthandler
+
+        faulthandler.dump_traceback_later(8, file=sys.__stderr__)
     proto = os.fdopen(os.dup(1), "wb", buffering=0)
     os.dup2(2, 1)  # anything writing to fd 1 directly can never corrupt the protocol
     if WIN:  # child processes inherit the Win32 std handle, not the CRT fd: point it at the raw pipe as well
         import ctypes, msvcrt
 
         ctypes.windll.kernel32.SetStdHandle(-11, msvcrt.get_osfhandle(1))
+    # Commands arrive on a PRIVATE (non-inheritable) dup of stdin; fd 0 itself becomes NUL. Windows: a pending blocking read on a pipe
+    # blocks anything that touches that pipe object, so a cell's subprocess inheriting it (python -c, git, ...) hung at startup.
+    cmd_in = os.fdopen(os.dup(0), "rb")
+    nul = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(nul, 0)
+    os.close(nul)
+    if WIN:
+        import ctypes, msvcrt
+
+        ctypes.windll.kernel32.SetStdHandle(-10, msvcrt.get_osfhandle(0))
     lock = threading.Lock()
 
     def emit(m: dict) -> None:
@@ -66,7 +80,7 @@ def _child() -> None:
     cmds = queue.Queue()
 
     def reader():  # stdin: commands; `interrupt` is handled here (Windows path; POSIX gets a real SIGINT)
-        for line in sys.stdin.buffer:
+        for line in cmd_in:
             try:
                 m = json.loads(line)
             except ValueError:
@@ -78,7 +92,6 @@ def _child() -> None:
                 cmds.put(m)
         cmds.put(None)  # server gone: exit
 
-    threading.Thread(target=reader, daemon=True).start()
     if os.getcwd() not in sys.path:
         sys.path.insert(0, os.getcwd())  # workspace (cwd) importable like in a run
     import qb
@@ -121,6 +134,9 @@ def _child() -> None:
         emit({"type": "cell", "id": cid, "state": "ok" if ok else "error", "seconds": secs, "vars": n})
 
     emit({"type": "ready", "pid": os.getpid()})
+    # Windows: a thread blocked in a read on stdin must not exist while the main thread is still importing/initialising
+    # (it blocked the child forever), so the reader starts only after `ready`; commands wait in the pipe until then.
+    threading.Thread(target=reader, daemon=True).start()
     for m in iter(cmds.get, None):
         try:
             if m.get("type") == "exec":
@@ -217,7 +233,7 @@ class Session:
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **SPAWN)
         self.run_id, self.cell, self.vars, self.stopping, t0 = rid, None, 0, False, time.monotonic()
         self.runs.live.add(rid)
-        self.done, p, loop = asyncio.Event(), self.p, asyncio.get_running_loop()
+        self.done, self.ready, p, loop = asyncio.Event(), asyncio.Event(), self.p, asyncio.get_running_loop()
         await self.send(self.status())
 
         async def tagged(m):  # result/clear of the session run carry its id (the viewer may show another run)
@@ -234,7 +250,9 @@ class Session:
                     m = json.loads(line)
                 except ValueError:
                     continue
-                if m.get("type") == "output":
+                if m.get("type") == "ready":
+                    self.ready.set()
+                elif m.get("type") == "output":
                     await self.send({**m, "session": True})
                 elif m.get("type") == "cell":
                     if m["state"] != "running":
@@ -268,7 +286,16 @@ class Session:
             raise RuntimeError("A cell is still running in the session")
         if not self.alive:
             await self.start()
-        self.cell = cid
+        self.cell = cid  # reserved while the child boots (a second cell is refused meanwhile)
+        # Windows: a command that is already in the stdin pipe while the child is still starting hangs it (no `ready`, ever),
+        # so nothing is written before the child said `ready`; a child that dies during start ends the wait (`done`).
+        waits = [asyncio.ensure_future(e.wait()) for e in (self.ready, self.done)]
+        await asyncio.wait(waits, timeout=60, return_when=asyncio.FIRST_COMPLETED)
+        for w in waits:
+            w.cancel()
+        if not self.ready.is_set():
+            self.cell = None
+            raise RuntimeError("The session process did not start; restart the session")
         try:
             await asyncio.get_running_loop().run_in_executor(None, self._write, {"type": "exec", "id": cid, "code": code, "filename": filename, "line0": line0, "file": file})
         except OSError:

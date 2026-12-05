@@ -240,3 +240,6 @@ dialog input:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 1px var
 .pmsg{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;color:var(--text)}.pcode{flex:none;font:11px var(--mono);color:var(--dim)}.ploc{flex:none;margin-left:auto;font:11px var(--mono);color:var(--dim)}
 .badge{min-width:16px;height:16px;padding:0 5px;border-radius:8px;background:var(--amber);color:var(--accent-fg);font:500 10px/16px var(--mono);text-align:center}.badge[data-k=error]{background:var(--loss)}.badge[hidden]{display:none}
 #status .chip{padding:0 6px;height:18px;border-radius:var(--r1);color:var(--dim);font:inherit}#status .chip:hover{background:var(--hover);color:var(--text)}#status .chip[aria-pressed=true]{color:var(--accent)}#st-lt{color:var(--amber)}#st-lt[hidden]{display:none}
+/* Phase 7b: session cells (state bar per cell, status chip; tokens only) */
+.cell-running,.cell-ok,.cell-error{width:3px!important;margin-left:3px}.cell-running{background:var(--accent)}.cell-ok{background:var(--gain)}.cell-error{background:var(--loss)}
+#st-sess[data-s=busy]{color:var(--accent)}#st-sess[data-s=idle]{color:var(--text)}#st-sess[hidden]{display:none}
