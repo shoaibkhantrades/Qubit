@@ -17,6 +17,9 @@ def need(reason):
 
 
 def pytest_collection_modifyitems(config, items):
+    # Playwright's sync API keeps an asyncio loop running in the main thread while the session browser is open, and any later
+    # `asyncio.run()` test would fail with "cannot be called from a running event loop". So e2e tests always run LAST.
+    items.sort(key=lambda it: bool(it.get_closest_marker("e2e")))  # stable: everything else keeps its order
     expr = config.getoption("-m") or ""
     if "e2e" in expr and "not e2e" not in expr:
         return
